@@ -2,6 +2,21 @@
 import { clamp, damp, dampAngle } from './util.js';
 import { solidAt } from './game/collision.js';
 
+// ════════════════════════════════════════════════════════════════
+//  画面揺れの調整用の数値（大きいほど揺れが強い。0 にするとその揺れは無くなる）
+//  ※ 揺れの単位はメートル（カメラが上下左右にずれる幅）。0.01 = 1 cm
+//  ※ 2026-12-17：全体を以前の約半分に弱めた（ニトロ・衝突は迫力を残すため 6〜7 割程度に）
+// ════════════════════════════════════════════════════════════════
+export const CAMERA_SHAKE = {
+  speed: 0.017, // 速く走っているときの細かい振動（最高速付近での幅）。以前は 0.035
+  speedStart: 25, // この速度（m/秒、約 90 km/h）から振動が始まる。上げると高速になるまで揺れない
+  speedFull: 75, // この速度で振動が最大になる
+  nitro: 0.02, // ニトロ中に足される振動。スピード感のため少し強めに残している。以前は 0.03
+  impact: 0.16, // 衝突・ニトロ点火の「ドン」という揺れの強さ。以前は 0.25
+  impactMax: 1.6, // 衝突が続いても揺れがこれ以上大きくならない上限（衝撃の強さの値）
+  roll: 0.15, // 揺れに合わせて画面が傾く量。以前は 0.3。大きいと酔いやすい
+};
+
 export class ChaseCamera {
   constructor(camera) {
     this.camera = camera;
@@ -55,15 +70,16 @@ export class ChaseCamera {
     this.y = damp(this.y, height, 4, dt);
 
     // 揺れ：速度による細かい振動 + 衝撃
-    const sp = clamp((speed - 25) / 50, 0, 1);
-    const a = sp * 0.035 + nitro * 0.03 + opts.shake * 0.25;
+    const S = CAMERA_SHAKE;
+    const sp = clamp((speed - S.speedStart) / Math.max(1, S.speedFull - S.speedStart), 0, 1);
+    const a = sp * S.speed + nitro * S.nitro + Math.min(opts.shake, S.impactMax) * S.impact;
     const t = this.t;
     const sx = (Math.sin(t * 37.1) + Math.sin(t * 23.7) * 0.6) * a;
     const sy = (Math.sin(t * 41.3) + Math.sin(t * 29.1) * 0.5) * a;
     const cam = this.camera;
     cam.position.set(this.x + sx, this.y + sy, this.z);
     cam.lookAt(car.x + Math.sin(this.yaw) * 5, 1.0, car.z + Math.cos(this.yaw) * 5);
-    cam.rotateZ(-car.yawRate * 0.02 * clamp(speed / 40, 0, 1) + sx * 0.3);
+    cam.rotateZ(-car.yawRate * 0.02 * clamp(speed / 40, 0, 1) + sx * CAMERA_SHAKE.roll);
 
     const targetFov = 60 + clamp(speed, 0, 80) * 0.26 + nitro * 9;
     this.fov = damp(this.fov, targetFov, 3, dt);
