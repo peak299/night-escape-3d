@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { BLOCK, BUILD_HALF, LOT_HALF, GRID_RADIUS, LAYER_GLOW } from '../config.js';
 import { mulberry32, hash2 } from '../util.js';
 import { makeFacadeTextures, makeRoadTextures, makeSignAtlas, WIN_U, WIN_V, FACADE_STYLES } from './textures.js';
-import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture } from './detailTextures.js';
+import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture, makeRoofTexture } from './detailTextures.js';
 import { radialTexture } from '../vehicles/carModel.js';
 import { Props } from './props.js';
 
@@ -79,7 +79,7 @@ export class City {
       this.mats['facade' + s] = new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emissive, emissive: 0xffffff, emissiveIntensity: 0.95, roughnessMap: t.roughness, roughness: 1, metalness: 0.25, envMapIntensity: 1.1 });
     }
     const M = this.mats;
-    M.roof = new THREE.MeshStandardMaterial({ color: 0x1a1b20, roughness: 0.9 });
+    M.roof = new THREE.MeshStandardMaterial({ map: makeRoofTexture(), roughness: 0.92 });
     M.cornice = new THREE.MeshStandardMaterial({ color: 0x34363d, roughness: 0.75, metalness: 0.2 });
     M.metal = new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 0.5, metalness: 0.7 });
     const swt = makeSidewalkTextures();
@@ -89,7 +89,8 @@ export class City {
     M.glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     const atlas = makeSignAtlas();
     this.signRects = atlas.rects;
-    M.signs = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1.9, 1.9, 1.9), side: THREE.DoubleSide }); // ブレード看板は両面
+    M.signs = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1.9, 1.9, 1.9) });
+    M.blade = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1.9, 1.9, 1.9), side: THREE.DoubleSide }); // 壁から突き出す縦長の看板は両面
     const shop = makeShopAtlas();
     this.shopRects = shop.rects;
     M.shop = new THREE.MeshBasicMaterial({ map: shop.texture, color: new THREE.Color(1.6, 1.6, 1.6) });
@@ -109,7 +110,7 @@ export class City {
     road.roughness.repeat.set(n, n);
     const asphalt = makeAsphaltNormal();
     asphalt.repeat.set(n * 24, n * 24); // 1 枚 ≒ 2.7m（細かいざらつき）
-    this.roadMat = new THREE.MeshStandardMaterial({ map: road.map, roughnessMap: road.roughness, normalMap: asphalt, normalScale: new THREE.Vector2(0.22, 0.22), roughness: 0.85, metalness: 0.15, envMapIntensity: 1.2 });
+    this.roadMat = new THREE.MeshStandardMaterial({ map: road.map, roughnessMap: road.roughness, normalMap: asphalt, normalScale: new THREE.Vector2(0.15, 0.15), roughness: 0.85, metalness: 0.15, envMapIntensity: 1.2 });
     if (reflection) reflection.patch(this.roadMat, 0.6);
     const gg = new THREE.PlaneGeometry(BLOCK * n, BLOCK * n);
     gg.rotateX(-Math.PI / 2);
@@ -188,7 +189,7 @@ export class City {
       } else {
         fac.box(cx, 0, cz, w, h, d, null, side(uOff()), false);
       }
-      b('roof').face([cx - topW / 2, h, cz + topD / 2], [topW, 0, 0], [0, 0, -topD]);
+      b('roof').face([cx - topW / 2, h, cz + topD / 2], [topW, 0, 0], [0, 0, -topD], [0, 0, topW / 8, topD / 8]);
       // 屋上の縁（パラペット）と、壁の上端の帯
       const cor = b('cornice');
       cor.box(cx, h, cz + topD / 2 - 0.2, topW, 0.9, 0.4);
@@ -201,7 +202,7 @@ export class City {
         const w2 = topW * (0.5 + rng() * 0.25), d2 = topD * (0.5 + rng() * 0.25), h2 = Math.round((8 + rng() * 22) / 3.5) * 3.5;
         const uo2 = uOff();
         fac.box(cx, h, cz, w2, h2, d2, null, (len, hh) => [uo2 / WIN_U, 7 / 24, (uo2 + len) / WIN_U, 7 / 24 + hh / WIN_V], false);
-        b('roof').face([cx - w2 / 2, h + h2, cz + d2 / 2], [w2, 0, 0], [0, 0, -d2]);
+        b('roof').face([cx - w2 / 2, h + h2, cz + d2 / 2], [w2, 0, 0], [0, 0, -d2], [0, 0, w2 / 8, d2 / 8]);
         topH = h + h2; topW = w2; topD = d2;
         if (rng() < 0.6) b('glow').box(cx, topH - 0.5, cz, w2 + 0.12, 0.3, d2 + 0.12, NEON[Math.floor(rng() * NEON.length)], null, false);
       }
@@ -269,8 +270,8 @@ export class City {
           const off = (rng() - 0.5) * (along - 3);
           const bx = fcx + tx * off, bz = fcz + tz * off;
           const by = 6 + rng() * Math.max(1, h - bh - 9);
-          b('signs').face([bx + nx * 0.2, by, bz + nz * 0.2], [nx * bw, 0, nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
-          b('signs').face([bx + nx * (bw + 0.2) - tx * 0.05, by, bz + nz * (bw + 0.2) - tz * 0.05], [-nx * bw, 0, -nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
+          b('blade').face([bx + nx * 0.2, by, bz + nz * 0.2], [nx * bw, 0, nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
+          b('blade').face([bx + nx * (bw + 0.2) - tx * 0.05, by, bz + nz * (bw + 0.2) - tz * 0.05], [-nx * bw, 0, -nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
           b('glow').box(bx + nx * (bw / 2 + 0.2), by - 0.15, bz + nz * (bw / 2 + 0.2), nx ? bw : 0.12, 0.12, nz ? bw : 0.12, hexToRgb(rect.color), null, true);
         }
       }
@@ -326,6 +327,7 @@ export class City {
     add('awning', { cast: true });
     add('glow', { glow: true });
     add('signs', { glow: true });
+    add('blade', { glow: true });
     add('shop', { glow: true });
     add('decals', { order: 2 });
     return { parts, props };

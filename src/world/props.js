@@ -43,12 +43,23 @@ function foliage() {
 }
 
 function parkedCar() {
-  const W = [0.95, 0.95, 0.95], T = [0.05, 0.05, 0.06], G = [0.04, 0.05, 0.07];
+  const W = [0.95, 0.95, 0.95], T = [0.04, 0.04, 0.05], G = [0.05, 0.07, 0.1];
+  // 屋根（キャビン）は上ほど細くして、箱っぽさを減らす
+  const cab = new THREE.BoxGeometry(1.6, 0.52, 2.3);
+  const cp = cab.attributes.position;
+  for (let i = 0; i < cp.count; i++) if (cp.getY(i) > 0) { cp.setX(i, cp.getX(i) * 0.86); cp.setZ(i, cp.getZ(i) * 0.72 - 0.08); }
+  cab.computeVertexNormals();
+  const body = new THREE.BoxGeometry(1.82, 0.6, 4.3);
+  const bp = body.attributes.position;
+  for (let i = 0; i < bp.count; i++) if (bp.getY(i) > 0 && Math.abs(bp.getZ(i)) > 2) bp.setY(i, bp.getY(i) - 0.12); // ボンネットとトランクの先を下げる
+  body.computeVertexNormals();
   const parts = [
-    part(new THREE.BoxGeometry(1.8, 0.62, 4.3), W, 0, 0.62, 0),
-    part(new THREE.BoxGeometry(1.62, 0.5, 2.2), G, 0, 1.17, -0.25),
-    part(new THREE.BoxGeometry(1.5, 0.06, 2.0), W, 0, 1.44, -0.25),
-    part(new THREE.BoxGeometry(1.7, 0.12, 0.08), [2.2, 0.15, 0.1], 0, 0.75, -2.16), // テールランプ（消灯気味）
+    part(body, W, 0, 0.62, 0),
+    part(cab, G, 0, 1.17, -0.25),
+    part(new THREE.BoxGeometry(1.7, 0.1, 0.06), [1.6, 0.12, 0.08], 0, 0.75, -2.16), // テールランプ（消灯気味）
+    part(new THREE.BoxGeometry(0.34, 0.1, 0.06), [1.3, 1.25, 1.1], 0.62, 0.72, 2.16), // ヘッドライト（消灯）
+    part(new THREE.BoxGeometry(0.34, 0.1, 0.06), [1.3, 1.25, 1.1], -0.62, 0.72, 2.16),
+    part(new THREE.BoxGeometry(1.86, 0.16, 4.34), [0.12, 0.12, 0.13], 0, 0.36, 0), // 下まわり（黒い樹脂）
   ];
   for (const sx of [-0.82, 0.82]) for (const sz of [-1.35, 1.35]) parts.push(part(new THREE.CylinderGeometry(0.34, 0.34, 0.26, 10).rotateZ(Math.PI / 2), T, sx, 0.34, sz));
   return merge(parts);
@@ -117,7 +128,7 @@ function signalPole() {
 const TYPES = ['tree', 'car', 'bin', 'hydrant', 'rail', 'ac', 'tank', 'antenna', 'cone', 'signal', 'avlight'];
 const SIGNAL_COLORS = [new THREE.Color(3.2, 0.12, 0.08), new THREE.Color(3.2, 1.7, 0.1), new THREE.Color(0.1, 3.2, 1.0)];
 const SIGNAL_OFF = [new THREE.Color(0.12, 0.02, 0.02), new THREE.Color(0.12, 0.08, 0.02), new THREE.Color(0.02, 0.1, 0.05)];
-const CAR_COLORS = [0xd8dadf, 0x1a1c22, 0x8a1d22, 0x23395b, 0x9a9da3, 0x3c4a3a, 0xc9b27a, 0x5a2d6e].map((c) => new THREE.Color(c));
+const CAR_COLORS = [0xe8eaef, 0x2a2c33, 0xc42a30, 0x3b62a8, 0xb8bcc4, 0x5f7a5c, 0xe0c890, 0x8e4bb0].map((c) => new THREE.Color(c));
 
 export class Props {
   constructor(scene, blinkMat, maxSlots = 49) {
@@ -165,7 +176,7 @@ export class Props {
     lampGeo.rotateY(0);
     this.defs = {
       tree: { geo: foliage(), mat: std({ roughness: 0.9 }), per: 16, cast: true },
-      car: { geo: parkedCar(), mat: std({ roughness: 0.3, metalness: 0.55 }), per: 24, cast: true, color: true },
+      car: { geo: parkedCar(), mat: std({ roughness: 0.32, metalness: 0.3, envMapIntensity: 1.4 }), per: 24, cast: true, color: true },
       bin: { geo: bin(), mat: std({ roughness: 0.7, metalness: 0.2 }), per: 8 },
       hydrant: { geo: hydrant(), mat: std({ roughness: 0.5, metalness: 0.2 }), per: 4 },
       rail: { geo: guardrail(), mat: std({ roughness: 0.35, metalness: 0.75 }), per: 24 },

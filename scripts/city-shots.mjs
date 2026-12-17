@@ -43,8 +43,9 @@ const views = [
   ['storefront', 0, 200, [-6, 1.7, 188], [-18, 3.5, 205], 55],
   ['shops', 0, 260, [-3.5, 2.2, 252], [-12, 2.8, 262], 60],
   ['aerial', 0, 0, [60, 70, -60], [0, 0, 40], 55],
-  ['parking', park.x, park.z, [park.x + 14, 6, park.z - 14], [park.x, 0.5, park.z], 55],
+  ['parking', park.x, park.z, [park.x + 10, 4.5, park.z - 10], [park.x, 0.5, park.z], 55],
   ['sky', 0, 0, [0, 2, 0], [-38, 42, -56], 70],
+  ['moon', 0, 0, [32, 60, 32], [-348, 480, -528], 60],
 ];
 const stats = [];
 for (const [name, px, pz, cp, look, fov] of views) {

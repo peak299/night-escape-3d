@@ -176,3 +176,17 @@ export function makeConeTexture() {
   const t = new THREE.CanvasTexture(c);
   return t;
 }
+
+// 屋上の防水シート（継ぎ目・しみ・砂ぼこり。8m 四方で繰り返す）
+export function makeRoofTexture() {
+  const S = 256;
+  const r = mulberry32(13);
+  const [c, g] = canvas(S, S);
+  g.fillStyle = '#2a2b30'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 5000; i++) { const v = 30 + r() * 40; g.fillStyle = `rgba(${v},${v},${v + 3},0.35)`; g.fillRect(r() * S, r() * S, 2, 2); }
+  for (let i = 0; i < 14; i++) { const x = r() * S, y = r() * S, rad = 10 + r() * 40; const gd = g.createRadialGradient(x, y, 0, x, y, rad); gd.addColorStop(0, 'rgba(0,0,0,0.3)'); gd.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+  g.fillStyle = 'rgba(80,82,90,0.6)';
+  for (let k = 0; k < 4; k++) g.fillRect(0, k * 64, S, 2); // シートの継ぎ目
+  for (let k = 0; k < 2; k++) g.fillRect(k * 128 + 40, 0, 2, S);
+  return tex(c);
+}
