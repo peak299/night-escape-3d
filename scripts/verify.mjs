@@ -10,12 +10,14 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
 const PORT = 4173;
-const URL = `http://localhost:${PORT}/?test=1`;
+// BASE_URL を指定すると、その URL（公開版など）を検証する
+const BASE = process.env.BASE_URL;
+const URL = BASE ? `${BASE.replace(/\/$/, '')}/?test=1` : `http://localhost:${PORT}/?test=1`;
 const OUT = 'screenshots';
 mkdirSync(OUT, { recursive: true });
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
-const stop = () => { try { server.kill('SIGTERM'); } catch {} };
+const server = BASE ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
+const stop = () => { try { server && server.kill('SIGTERM'); } catch {} };
 process.on('exit', stop);
 
 async function waitServer() {
@@ -30,7 +32,7 @@ const errors = [];
 const warnings = [];
 let exitCode = 0;
 try {
-  await waitServer();
+  if (!BASE) await waitServer();
   const browser = await chromium.launch({
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'],
   });
