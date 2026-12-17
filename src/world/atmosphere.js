@@ -1,8 +1,11 @@
 // 夜空・遠景スカイライン・環境マップ・ライティング
 import * as THREE from 'three';
 import { makeSkylineTexture } from './textures.js';
+import { makeMoonTexture } from './detailTextures.js';
 
 export const FOG_COLOR = new THREE.Color(0x150c22);
+const MOON_POS = new THREE.Vector3(-380, 420, -560);
+const MOON_DIR = MOON_POS.clone().normalize();
 
 export function createSky() {
   const group = new THREE.Group();
@@ -10,11 +13,15 @@ export function createSky() {
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
-    uniforms: { uHorizon: { value: FOG_COLOR.clone() }, uTime: { value: 0 } },
+    uniforms: { uHorizon: { value: FOG_COLOR.clone() }, uTime: { value: 0 }, uMoonDir: { value: MOON_DIR.clone() } },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }`,
     fragmentShader: `
-      varying vec3 vDir; uniform vec3 uHorizon; uniform float uTime;
+      varying vec3 vDir; uniform vec3 uHorizon; uniform float uTime; uniform vec3 uMoonDir;
       float hash(vec3 p){ p = fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+      float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0-2.0*f);
+        return mix(mix(h2(i), h2(i+vec2(1,0)), u.x), mix(h2(i+vec2(0,1)), h2(i+vec2(1,1)), u.x), u.y); }
+      float fbm(vec2 p){ float a = 0.5, v = 0.0; for (int i = 0; i < 5; i++){ v += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return v; }
       void main(){
         float h = clamp(vDir.y, -0.2, 1.0);
         vec3 zenith = vec3(0.004, 0.006, 0.022);
@@ -28,7 +35,15 @@ export function createSky() {
         float s = hash(cell);
         float star = step(0.9965, s) * smoothstep(0.08, 0.35, h);
         float tw = 0.6 + 0.4*sin(uTime*2.0 + s*90.0);
-        col += vec3(0.8,0.85,1.0) * star * tw * 0.9;
+        // 薄い雲：空を平面に投影したノイズ。下（街）からの明かりで赤紫に、月の近くは白っぽく照らされる
+        vec2 cuv = vDir.xz / (max(vDir.y, 0.0) + 0.18) * 1.4 + vec2(uTime * 0.004, uTime * 0.0015);
+        float cl = smoothstep(0.48, 0.82, fbm(cuv)) * smoothstep(0.02, 0.16, h) * (1.0 - smoothstep(0.55, 0.95, h));
+        float md = max(dot(vDir, uMoonDir), 0.0);
+        vec3 cloudCol = mix(vec3(0.16, 0.06, 0.15), vec3(0.06, 0.05, 0.1), smoothstep(0.05, 0.5, h)) + vec3(0.25, 0.26, 0.3) * pow(md, 12.0);
+        col += vec3(0.8,0.85,1.0) * star * tw * 0.9 * (1.0 - cl);
+        col = mix(col, cloudCol, cl * 0.75);
+        // 月のまわりの光（かさ）
+        col += vec3(0.35, 0.38, 0.5) * (pow(md, 900.0) * 0.6 + pow(md, 60.0) * 0.12 + pow(md, 8.0) * 0.03);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -39,23 +54,39 @@ export function createSky() {
   sky.frustumCulled = false;
   group.add(sky);
 
-  // 月
-  const moonMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.2, 2.4), fog: false });
-  const moon = new THREE.Mesh(new THREE.CircleGeometry(18, 32), moonMat);
-  moon.position.set(-380, 420, -560);
+  // 月（クレーターの模様）
+  const moonMat = new THREE.MeshBasicMaterial({ map: makeMoonTexture(), color: new THREE.Color(1.7, 1.7, 1.8), transparent: true, fog: false, depthWrite: false });
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(18, 40), moonMat);
+  moon.position.copy(MOON_POS);
   moon.lookAt(0, 0, 0);
+  moon.renderOrder = -9;
   group.add(moon);
 
-  // 遠景スカイライン（カメラに追従するリング）
-  const skyTex = makeSkylineTexture();
-  skyTex.repeat.set(3, 1);
-  const ring = new THREE.Mesh(
-    new THREE.CylinderGeometry(700, 700, 260, 64, 1, true),
-    new THREE.MeshBasicMaterial({ map: skyTex, transparent: true, alphaTest: 0.4, side: THREE.BackSide, fog: false, color: new THREE.Color(0.75, 0.7, 0.9), depthWrite: false })
-  );
-  ring.position.y = 110;
-  ring.renderOrder = -9;
-  group.add(ring);
+  // 遠景スカイライン（カメラに追従するリング 2 枚。奥ほど薄く高く、手前ほど暗く低い）
+  const ring = (radius, height, y, seed, color, rep, order) => {
+    const t = makeSkylineTexture(seed);
+    t.repeat.set(rep, 1);
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, height, 64, 1, true),
+      new THREE.MeshBasicMaterial({ map: t, transparent: true, alphaTest: 0.4, side: THREE.BackSide, fog: false, color, depthWrite: false }),
+    );
+    m.position.y = y;
+    m.renderOrder = order;
+    group.add(m);
+  };
+  ring(700, 260, 110, 7, new THREE.Color(0.62, 0.58, 0.8), 3, -9);
+  ring(520, 150, 55, 11, new THREE.Color(0.42, 0.38, 0.55), 4, -8);
+  // 地平線の霧の帯（遠くのビルの足元を霧に溶かす）
+  const hz = document.createElement('canvas'); hz.width = 4; hz.height = 128;
+  const hg = hz.getContext('2d');
+  const gd = hg.createLinearGradient(0, 0, 0, 128);
+  gd.addColorStop(0, 'rgba(255,255,255,0)'); gd.addColorStop(0.6, 'rgba(255,255,255,0.55)'); gd.addColorStop(1, 'rgba(255,255,255,0.95)');
+  hg.fillStyle = gd; hg.fillRect(0, 0, 4, 128);
+  const haze = new THREE.Mesh(new THREE.CylinderGeometry(480, 480, 70, 48, 1, true),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hz), color: FOG_COLOR.clone().multiplyScalar(1.6), transparent: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  haze.position.y = 25;
+  haze.renderOrder = -7;
+  group.add(haze);
 
   group.userData.update = (cam, t) => {
     group.position.set(cam.position.x, 0, cam.position.z);

@@ -12,6 +12,7 @@ import { ChaseCamera } from './camera.js';
 import { SpeedLines } from './fx/speedlines.js';
 import { Game } from './game/game.js';
 import { TuningPanel } from './ui/tuning.js';
+import { QUALITY, loadQuality, saveQuality, nextQuality } from './quality.js';
 import { damp } from './util.js';
 import { loadCopTemplate } from './vehicles/copModel.js';
 import { setCopTemplate } from './vehicles/carModel.js';
@@ -30,7 +31,8 @@ try {
 }
 renderer.info.autoReset = false;
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); game.state === 'playing' && game.togglePause(); });
-const basePR = TEST ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5);
+let quality = loadQuality(params);
+let basePR = TEST ? 0.75 : Math.min(window.devicePixelRatio || 1, QUALITY[quality].pr);
 let pixelRatio = basePR;
 renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
@@ -88,6 +90,37 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
+// 画質の切り替え（高 / 標準 / 低）
+const qToast = document.createElement('div');
+qToast.style.cssText = 'position:fixed;top:46%;left:50%;transform:translate(-50%,-50%);padding:10px 26px;font:700 18px system-ui,sans-serif;letter-spacing:.1em;color:#fff;background:rgba(10,4,30,.75);border:1px solid #3ff0ff;border-radius:4px;opacity:0;transition:opacity .4s;pointer-events:none;z-index:40';
+document.body.appendChild(qToast);
+function applyQuality(level, show) {
+  quality = level;
+  const Q = QUALITY[level];
+  if (!TEST || params.has('hq')) basePR = Math.min(window.devicePixelRatio || 1, Q.pr);
+  if (TEST && !params.has('hq')) basePR = 0.75;
+  pixelRatio = basePR;
+  lights.moon.castShadow = Q.shadows;
+  if (lights.moon.shadow.mapSize.x !== Q.shadowSize) {
+    lights.moon.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
+    if (lights.moon.shadow.map) { lights.moon.shadow.map.dispose(); lights.moon.shadow.map = null; }
+  }
+  reflection.enabled = Q.reflection;
+  reflection.uniforms.uReflStrength.value = Q.reflection ? 1 : 0;
+  post.ao.enabled = Q.ao;
+  city.setQuality(level);
+  resize();
+  const lab = document.getElementById('q-label');
+  if (lab) lab.textContent = Q.label;
+  if (show) {
+    qToast.textContent = `画質：${Q.label}`;
+    qToast.style.opacity = '1';
+    clearTimeout(applyQuality.t);
+    applyQuality.t = setTimeout(() => { qToast.style.opacity = '0'; }, 1300);
+  }
+}
+applyQuality(quality, false);
+
 hud.showTitle(game.best);
 hud.setMuted(audio.muted);
 city.update(0, 0, 0);
@@ -134,6 +167,7 @@ function frame(now) {
   if (input.hit('KeyM')) { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); }
   if (input.hit('KeyP') || input.hit('Escape')) game.togglePause();
   if (input.hit('KeyT')) tuning.toggle();
+  if (input.hit('KeyQ')) { const q = nextQuality(quality); saveQuality(q); applyQuality(q, true); }
   input.endFrame();
 
   game.update(rawDt, realDt);
@@ -182,6 +216,8 @@ window.__NE = {
   ready: true,
   game,
   tuning,
+  city,
+  renderer,
   chase,
   camera,
   glInfo() {
@@ -202,5 +238,7 @@ window.__NE = {
   debugAutopilot(on) { game.autopilot = on; },
   debugAI() { return { stuck: game.police.stuckEvents || 0, dists: game.police.units.map((u) => Math.round(u.dist)), speeds: game.police.units.map((u) => Math.round(u.body.speed * 3.6)) }; },
   debugKill() { game.player.health = 0; },
-  debugNoWalls(on) { game.debugNoWalls = on; }, // ドリフト計測ボット用：ビルとの当たり判定を切る
+  debugNoWalls(on) { game.debugNoWalls = on; },
+  setQuality(q) { applyQuality(q, false); },
+  get quality() { return quality; }, // ドリフト計測ボット用：ビルとの当たり判定を切る
 };

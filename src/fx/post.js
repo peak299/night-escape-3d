@@ -1,10 +1,11 @@
-// ポストエフェクト：ブルーム + 自作パス（ラジアルブラー・色収差・ビネット・被弾フラッシュ）
+// ポストエフェクト：軽い SSAO（画質「高」のみ）+ ブルーム + 自作パス（ラジアルブラー・色収差・色調整・ビネット・フィルムグレイン・被弾フラッシュ）
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 
 const FinalShader = {
   uniforms: {
@@ -16,10 +17,12 @@ const FinalShader = {
     uFlashColor: { value: new THREE.Color(1, 0.1, 0.05) },
     uTime: { value: 0 },
     uDamage: { value: 0 },
+    uSat: { value: 1.08 },
+    uGrain: { value: 0.018 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uRadial, uCA, uVignette, uFlash, uTime, uDamage; uniform vec3 uFlashColor;
+    uniform sampler2D tDiffuse; uniform float uRadial, uCA, uVignette, uFlash, uTime, uDamage, uSat, uGrain; uniform vec3 uFlashColor;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -41,14 +44,19 @@ const FinalShader = {
         }
         col = acc / wsum;
       }
-      // ビネット
+      // 色調整：少しだけ彩度を上げ、暗い所を青紫へ、明るい所をわずかに暖色へ（暗くしすぎない）
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = max(mix(vec3(l), col, uSat), 0.0);
+      col += vec3(0.002, 0.0, 0.008) * (1.0 - smoothstep(0.0, 0.25, l));
+      col *= mix(vec3(1.0), vec3(1.03, 1.0, 0.97), smoothstep(0.4, 1.5, l));
+      // ビネット（周辺を少し暗く）
       float vig = smoothstep(0.95, 0.25, r * (1.0 + uRadial * 0.35));
-      col *= mix(1.0, vig, 0.55 * uVignette);
+      col *= mix(1.0, vig, 0.45 * uVignette);
       // 被弾時のフラッシュとダメージ時の赤い縁
       col += uFlashColor * uFlash * (0.25 + r);
       col = mix(col, col * vec3(1.2, 0.35, 0.3), uDamage * smoothstep(0.3, 0.9, r) * (0.7 + 0.3 * sin(uTime * 6.0)));
       // フィルムグレイン
-      col += (hash(vUv * 900.0 + uTime) - 0.5) * 0.025;
+      col += (hash(vUv * 900.0 + fract(uTime) * 61.0) - 0.5) * uGrain * (0.6 + l);
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
@@ -58,13 +66,30 @@ export function createPost(renderer, scene, camera, w, h) {
   const composer = new EffectComposer(renderer, rt);
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
+  // 軽い SSAO：解像度を半分にして計算を軽くする。半透明（光の円錐・影・パーティクル）は隙間の計算から外す
+  const ao = new GTAOPass(scene, camera, w / 2, h / 2);
+  ao.blendIntensity = 0.55;
+  ao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 });
+  ao.updatePdMaterial({ rings: 2, samples: 8, radius: 6 });
+  const baseOverride = ao._overrideVisibility.bind(ao);
+  ao._overrideVisibility = function () {
+    baseOverride();
+    const cache = this._visibilityCache;
+    this.scene.traverse((o) => {
+      if (o.visible && o.material && !Array.isArray(o.material) && (o.material.transparent || o.material.blending === THREE.AdditiveBlending || o.material.side === THREE.BackSide)) { o.visible = false; cache.push(o); }
+    });
+  };
+  const aoSetSize = ao.setSize.bind(ao);
+  ao.setSize = (W, H) => aoSetSize(Math.max(2, Math.floor(W / 2)), Math.max(2, Math.floor(H / 2)));
+  ao.enabled = false;
+  composer.addPass(ao);
   const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.65, 0.5, 0.9);
   composer.addPass(bloom);
   const final = new ShaderPass(FinalShader);
   composer.addPass(final);
   composer.addPass(new OutputPass());
   return {
-    composer, bloom, final, renderPass,
+    composer, bloom, final, renderPass, ao,
     setSize(W, H) { composer.setSize(W, H); },
     render() { composer.render(); },
   };

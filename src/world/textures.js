@@ -18,64 +18,124 @@ function tex(c, srgb = true, repeat = true) {
 }
 
 // 窓テクスチャ：8 列 x 24 階。1 列 = 3.2m、1 階 = 3.5m → 25.6m x 84m で 1 周期
+// 色（map）・発光（emissive：明るい窓）・ざらつき（roughness：ガラスはツルツル、壁はザラザラ）の 3 枚を作る
 export const WIN_U = 25.6;
 export const WIN_V = 84;
+export const FACADE_STYLES = 6;
 export function makeFacadeTextures(style, seed) {
   const r = mulberry32(seed);
   const W = 512, H = 1024, cols = 8, rows = 24;
   const [c, g] = canvas(W, H);
   const [ce, ge] = canvas(W, H);
-  const bases = [['#1b1d26', '#262a36'], ['#221a22', '#30242c'], ['#141a1f', '#1f2a30'], ['#1e1e1e', '#2b2b2b']];
-  const [b0, b1] = bases[style % bases.length];
-  g.fillStyle = b0; g.fillRect(0, 0, W, H);
+  const [cr, gr] = canvas(W, H);
+  // 0 オフィス / 1 住宅（ベランダ） / 2 ガラス張り / 3 レンガ / 4 コンクリートの縦ルーバー / 5 古い雑居ビル
+  const S = [
+    { wall: '#1d2029', band: '#2a2f3c', glass: '#0b0e15', ww: 0.7, wh: 0.66, lit: 0.5, frame: '#3a4050' },
+    { wall: '#2b2522', band: '#4a423c', glass: '#0d0f14', ww: 0.6, wh: 0.6, lit: 0.55, frame: '#5b534c', balcony: true },
+    { wall: '#0f1a26', band: '#16263a', glass: '#0a1624', ww: 0.96, wh: 0.84, lit: 0.42, frame: '#24384f', curtain: true },
+    { wall: '#3a211b', band: '#4b2c24', glass: '#0c0c10', ww: 0.5, wh: 0.55, lit: 0.5, frame: '#6b5348', brick: true },
+    { wall: '#2f3236', band: '#3c4046', glass: '#0b0d11', ww: 0.62, wh: 0.72, lit: 0.45, frame: '#4c5157', fins: true },
+    { wall: '#26231f', band: '#35302a', glass: '#0d0d0f', ww: 0.66, wh: 0.62, lit: 0.6, frame: '#4a433a', old: true },
+  ][style % FACADE_STYLES];
+  g.fillStyle = S.wall; g.fillRect(0, 0, W, H);
   ge.fillStyle = '#000'; ge.fillRect(0, 0, W, H);
+  gr.fillStyle = 'rgb(220,220,220)'; gr.fillRect(0, 0, W, H);
+  // 壁のざらつき・汚れ（細かいノイズと、雨だれの縦の筋）
+  for (let i = 0; i < 9000; i++) {
+    const v = r() < 0.5 ? 255 : 0;
+    g.fillStyle = `rgba(${v},${v},${v},${0.02 + r() * 0.03})`;
+    g.fillRect(r() * W, r() * H, 1 + r() * 3, 1 + r() * 3);
+  }
+  if (S.brick) {
+    for (let y = 0; y < H; y += 6) for (let x = (y / 6) % 2 ? -8 : 0; x < W; x += 16) {
+      const v = 40 + r() * 30;
+      g.fillStyle = `rgb(${v + 30},${v * 0.55},${v * 0.42})`; g.fillRect(x, y, 15, 5);
+    }
+  }
   const cw = W / cols, rh = H / rows;
-  const warm = ['#ffd59a', '#ffc77a', '#ffe7c0', '#fff1d8'];
+  const warm = ['#ffd59a', '#ffc77a', '#ffe7c0', '#fff1d8', '#ffb877'];
   const cool = ['#9fd8ff', '#c6ecff', '#8cc4ff', '#e0f4ff'];
-  const neon = ['#ff5fd2', '#62f2ff', '#b28cff'];
+  const curtain = ['#ff9f7a', '#ffd27a', '#c7a2ff', '#9affc8', '#ff7ab8'];
+  const neon = ['#ff5fd2', '#62f2ff', '#b28cff', '#ffcf5f'];
   for (let row = 0; row < rows; row++) {
     const y = H - (row + 1) * rh; // canvas の下が地上
     if (row === 0) {
-      // 1 階は明るい店舗
-      g.fillStyle = b1; g.fillRect(0, y, W, rh);
+      // 1 階は店舗：大きなガラスと枠。半分以上は明るい
+      g.fillStyle = S.band; g.fillRect(0, y, W, rh);
       for (let col = 0; col < cols; col += 2) {
-        const lit = r() < 0.8;
-        const x = col * cw + 6;
-        g.fillStyle = '#0d1016'; g.fillRect(x, y + 8, cw * 2 - 12, rh - 10);
-        if (lit) {
-          const cc = r() < 0.75 ? warm[Math.floor(r() * 4)] : neon[Math.floor(r() * 3)];
-          ge.fillStyle = cc; ge.globalAlpha = 0.62; ge.fillRect(x, y + 8, cw * 2 - 12, rh - 10);
-          ge.globalAlpha = 1;
-          g.fillStyle = cc; g.globalAlpha = 0.5; g.fillRect(x, y + 8, cw * 2 - 12, rh - 10); g.globalAlpha = 1;
+        const x = col * cw + 5, w = cw * 2 - 10;
+        g.fillStyle = '#07090d'; g.fillRect(x, y + 10, w, rh - 12);
+        gr.fillStyle = 'rgb(25,25,25)'; gr.fillRect(x, y + 10, w, rh - 12);
+        if (r() < 0.78) {
+          const cc = r() < 0.7 ? warm[Math.floor(r() * warm.length)] : neon[Math.floor(r() * neon.length)];
+          const gd = ge.createLinearGradient(0, y + 10, 0, y + rh);
+          gd.addColorStop(0, cc); gd.addColorStop(1, 'rgba(0,0,0,0.6)');
+          ge.globalAlpha = 0.75; ge.fillStyle = gd; ge.fillRect(x, y + 10, w, rh - 12); ge.globalAlpha = 1;
+          // 店内の棚や人影っぽい暗い形
+          ge.fillStyle = 'rgba(0,0,0,0.45)';
+          for (let k = 0; k < 3; k++) ge.fillRect(x + r() * (w - 14), y + rh * (0.45 + r() * 0.2), 6 + r() * 10, rh * 0.5);
+          g.globalAlpha = 0.45; g.fillStyle = cc; g.fillRect(x, y + 10, w, rh - 12); g.globalAlpha = 1;
+        } else {
+          // シャッター
+          g.fillStyle = '#3a3c42'; g.fillRect(x, y + 10, w, rh - 12);
+          g.fillStyle = 'rgba(0,0,0,0.35)'; for (let k = y + 12; k < y + rh; k += 4) g.fillRect(x, k, w, 1);
+          gr.fillStyle = 'rgb(170,170,170)'; gr.fillRect(x, y + 10, w, rh - 12);
         }
+        g.fillStyle = S.frame; g.fillRect(x + w / 2 - 1, y + 10, 2, rh - 12); g.fillRect(x, y + 8, w, 3);
       }
       continue;
     }
-    // フロアのライン
-    g.fillStyle = b1; g.fillRect(0, y, W, 5);
-    const floorLit = r() < 0.65;
+    // 階のライン（ベランダの手すり・スラブ）
+    g.fillStyle = S.band; g.fillRect(0, y, W, S.balcony ? 9 : 5);
+    if (S.balcony) { g.fillStyle = 'rgba(200,200,210,0.18)'; for (let x = 0; x < W; x += 4) g.fillRect(x, y - 10, 1, 10); g.fillRect(0, y - 11, W, 2); }
+    const floorLit = r() < 0.62;
+    const officeFloor = S.curtain && r() < 0.3; // ガラス張りのビルは、1 フロアまるごと明るいことがある
     for (let col = 0; col < cols; col++) {
       const x = col * cw;
-      const ww = style === 2 ? cw - 6 : cw - 18, wh = style === 1 ? rh - 20 : rh - 14;
-      const wx = x + (cw - ww) / 2, wy = y + 8;
-      g.fillStyle = '#0a0c12'; g.fillRect(wx, wy, ww, wh);
-      const p = floorLit ? 0.55 : 0.12;
+      const ww = cw * S.ww, wh = rh * S.wh;
+      const wx = x + (cw - ww) / 2, wy = y + (S.balcony ? 12 : 8);
+      g.fillStyle = S.glass; g.fillRect(wx, wy, ww, wh);
+      gr.fillStyle = 'rgb(28,28,28)'; gr.fillRect(wx, wy, ww, wh);
+      // 窓枠と、2 枚に分ける縦の桟
+      g.fillStyle = S.frame;
+      g.fillRect(wx - 2, wy - 2, ww + 4, 2); g.fillRect(wx - 2, wy + wh, ww + 4, 3);
+      g.fillRect(wx - 2, wy, 2, wh); g.fillRect(wx + ww, wy, 2, wh);
+      if (ww > 28) g.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+      const p = officeFloor ? 0.95 : floorLit ? S.lit : 0.1;
       if (r() < p) {
-        const cc = r() < 0.6 ? warm[Math.floor(r() * 4)] : cool[Math.floor(r() * 4)];
-        const a = 0.45 + r() * 0.55;
-        ge.globalAlpha = a; ge.fillStyle = cc; ge.fillRect(wx, wy, ww, wh);
-        // ブラインド
-        if (r() < 0.4) { ge.globalAlpha = a * 0.5; ge.fillStyle = '#000'; for (let k = 0; k < wh; k += 5) ge.fillRect(wx, wy + k, ww, 2); }
+        let cc = officeFloor ? '#eef6ff' : r() < 0.62 ? warm[Math.floor(r() * warm.length)] : cool[Math.floor(r() * cool.length)];
+        if (!officeFloor && S.balcony && r() < 0.35) cc = curtain[Math.floor(r() * curtain.length)];
+        const a = 0.5 + r() * 0.5;
+        // 天井の照明で、窓の上ほど明るい（部屋の奥行きっぽく）
+        const gd = ge.createLinearGradient(0, wy, 0, wy + wh);
+        gd.addColorStop(0, cc); gd.addColorStop(1, 'rgba(20,14,10,1)');
+        ge.globalAlpha = a; ge.fillStyle = gd; ge.fillRect(wx, wy, ww, wh);
+        if (r() < 0.35) { ge.globalAlpha = a * 0.55; ge.fillStyle = '#000'; for (let k = 0; k < wh; k += 5) ge.fillRect(wx, wy + k, ww, 2); } // ブラインド
+        else if (r() < 0.3) { ge.globalAlpha = 0.8; ge.fillStyle = '#000'; ge.fillRect(wx + ww * (0.3 + r() * 0.4), wy + wh * 0.3, ww * 0.12, wh * 0.7); } // 人影・家具
+        if (r() < 0.06) { ge.globalAlpha = 0.9; ge.fillStyle = '#5a8cff'; ge.fillRect(wx + ww * 0.2, wy + wh * 0.35, ww * 0.25, wh * 0.3); } // テレビの青い光
         ge.globalAlpha = 1;
-        g.globalAlpha = 0.35; g.fillStyle = cc; g.fillRect(wx, wy, ww, wh); g.globalAlpha = 1;
+        g.globalAlpha = 0.3; g.fillStyle = cc; g.fillRect(wx, wy, ww, wh); g.globalAlpha = 1;
+        gr.fillStyle = 'rgb(70,70,70)'; gr.fillRect(wx, wy, ww, wh);
       } else {
-        // 暗い窓にもうっすら反射
-        g.fillStyle = 'rgba(80,100,140,0.12)'; g.fillRect(wx, wy, ww, wh * 0.4);
+        // 暗い窓：空がうっすら映る
+        const gd = g.createLinearGradient(0, wy, 0, wy + wh);
+        gd.addColorStop(0, 'rgba(90,110,160,0.22)'); gd.addColorStop(1, 'rgba(90,110,160,0.02)');
+        g.fillStyle = gd; g.fillRect(wx, wy, ww, wh);
       }
     }
-    if (style === 3) { g.fillStyle = '#111'; for (let col = 0; col <= cols; col++) g.fillRect(col * cw - 2, y, 4, rh); }
+    if (S.fins) { for (let col = 0; col <= cols; col++) { g.fillStyle = '#3e4248'; g.fillRect(col * cw - 4, y, 8, rh); g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(col * cw + 4, y, 3, rh); gr.fillStyle = 'rgb(220,220,220)'; gr.fillRect(col * cw - 4, y, 8, rh); } }
   }
-  return { map: tex(c), emissive: tex(ce) };
+  // 雨だれの筋と、地面に近いほど暗くする（汚れ・陰り）
+  for (let i = 0; i < (S.old ? 50 : 22); i++) {
+    const x = r() * W, w = 2 + r() * 8, y0 = r() * H * 0.6, len = 60 + r() * 400;
+    const gd = g.createLinearGradient(0, y0, 0, y0 + len);
+    gd.addColorStop(0, 'rgba(0,0,0,0.25)'); gd.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gd; g.fillRect(x, y0, w, len);
+  }
+  const ao = g.createLinearGradient(0, H - rh * 1.6, 0, H);
+  ao.addColorStop(0, 'rgba(0,0,0,0)'); ao.addColorStop(1, 'rgba(0,0,0,0.35)');
+  g.fillStyle = ao; g.fillRect(0, H - rh * 1.6, W, rh * 1.6);
+  return { map: tex(c), emissive: tex(ce), roughness: tex(cr, false) };
 }
 
 // 道路タイル：1 BLOCK x 1 BLOCK。タイルの縁に道路の中心線が来る
@@ -128,6 +188,34 @@ export function makeRoadTextures() {
       }
     }
   });
+  // 補修のつぎはぎ・ひび割れ・マンホール（道路の上だけ）
+  const onRoad = (x, y) => { const mx = Math.min(x, S - x), my = Math.min(y, S - y); return mx < R - 6 || my < R - 6; };
+  for (let i = 0; i < 26; i++) {
+    const x = r() * S, y = r() * S; if (!onRoad(x, y)) continue;
+    const w = (1.5 + r() * 4) * k, h = (1 + r() * 3) * k;
+    g.fillStyle = `rgba(${8 + r() * 10},${8 + r() * 10},${12 + r() * 10},0.55)`; g.fillRect(x, y, w, h);
+    g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 1; g.strokeRect(x, y, w, h);
+  }
+  g.strokeStyle = 'rgba(0,0,0,0.55)';
+  for (let i = 0; i < 40; i++) {
+    let x = r() * S, y = r() * S; if (!onRoad(x, y)) continue;
+    let a = r() * Math.PI * 2; g.lineWidth = 0.6 + r() * 1.2; g.beginPath(); g.moveTo(x, y);
+    for (let sgm = 0; sgm < 12 + r() * 30; sgm++) { a += (r() - 0.5) * 1.1; x += Math.cos(a) * 3; y += Math.sin(a) * 3; g.lineTo(x, y); }
+    g.stroke();
+  }
+  const manholes = [];
+  for (const base of [0, S]) for (let t = 0; t < 3; t++) {
+    const along = R + 6 * k + r() * (S - 2 * R - 12 * k);
+    const off = (r() < 0.5 ? -1 : 1) * (2.25 + (r() - 0.5) * 1.5) * k;
+    manholes.push([base + off, along], [along, base + off]);
+  }
+  for (const [mx, my] of manholes) {
+    const rad = 0.42 * k;
+    g.fillStyle = '#2a2a2e'; g.beginPath(); g.arc(mx, my, rad + 2, 0, 7); g.fill();
+    g.fillStyle = '#1a1a1d'; g.beginPath(); g.arc(mx, my, rad, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(120,120,130,0.55)'; g.lineWidth = 1;
+    for (let q = -rad; q <= rad; q += 2.2) { const hw = Math.sqrt(Math.max(0, rad * rad - q * q)); g.beginPath(); g.moveTo(mx - hw, my + q); g.lineTo(mx + hw, my + q); g.stroke(); }
+  }
   // 汚れ
   for (let i = 0; i < 60; i++) {
     const x = r() * S, y = r() * S, rad = (2 + r() * 6) * k;
@@ -144,6 +232,7 @@ export function makeRoadTextures() {
     gr.fillStyle = gg;
     for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) gr.fillRect(x - rad + ox, y - rad + oy, rad * 2, rad * 2);
   }
+  for (const [mx, my] of manholes) { gr.fillStyle = 'rgb(70,70,70)'; gr.beginPath(); gr.arc(mx, my, 0.45 * k, 0, 7); gr.fill(); }
   for (let i = 0; i < 9000; i++) {
     const v = Math.floor(60 + r() * 120);
     gr.fillStyle = `rgba(${v},${v},${v},0.25)`;
@@ -201,10 +290,10 @@ export function makeSignAtlas() {
 }
 
 // 遠景のスカイライン（シルエット + 小さな灯り）
-export function makeSkylineTexture() {
+export function makeSkylineTexture(seed = 7) {
   const W = 2048, H = 512;
   const [c, g] = canvas(W, H);
-  const r = mulberry32(7);
+  const r = mulberry32(seed);
   g.clearRect(0, 0, W, H);
   for (let layer = 0; layer < 2; layer++) {
     let x = 0;
