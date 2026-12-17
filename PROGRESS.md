@@ -362,6 +362,11 @@
 ### 確認
 - `npm run build && npm run verify`：エラー 0、ゲームオーバー → R でリスタートまで成功。`scripts/city-shots.mjs` は 3 つの画質ともエラー 0。
 
+### 公開の確認（5-B）
+- main に push（d868396）→ Actions「Build & Deploy」成功 → 公開 URL のバンドル名がローカルのビルドと同じ（`index-OHLZxvyY.js`）。
+- `BASE_URL=https://peak299.github.io/night-escape-3d/ npm run verify`：エラー 0。同じ URL で `scripts/city-shots.mjs`：9 か所ともエラー 0、新しい街並み（看板・庇・信号・光の円錐・雲）が写ることを確認。
+- 1 ファイル版 `night-escape-3d-play.html`（約 2.4MB）を作り直し、`file://` で開いて verify を通した（エラー 0）。
+
 ## 残りの作業
 - 実機（GPU・スピーカー）での確認はまだ（検証はソフトウェア WebGL で、音は聞けない環境）。音量バランスと操作感は実際に遊んで微調整の余地あり。
 - 画質「標準」で 60fps 近く出るかは、実機で確かめる必要がある（この環境では fps を測れない）。重いときは Q キーで「低」に。
