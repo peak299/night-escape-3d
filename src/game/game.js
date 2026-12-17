@@ -114,7 +114,7 @@ export class Game {
   }
 
   // ---- 毎フレーム ----
-  update(rawDt) {
+  update(rawDt, realDt = rawDt) {
     const dt = rawDt * this.timeScale;
     const P = this.player;
     const B = P.body;
@@ -123,7 +123,7 @@ export class Game {
     const wrecking = this.state === 'wrecking';
     if (this.state === 'paused') return;
     if (this.state === 'countdown') {
-      this.countdown -= rawDt;
+      this.countdown -= Math.min(0.25, realDt);
       const n = Math.ceil(this.countdown);
       if (n !== this.lastCount && n > 0) { this.lastCount = n; this.hud.countdown(String(n)); this.audio.blip(660, 0.15, 0.12, 'square'); }
       if (this.countdown <= 0) {

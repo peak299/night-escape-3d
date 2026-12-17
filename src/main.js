@@ -17,7 +17,15 @@ const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
 
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+} catch (e) {
+  document.body.innerHTML = '<div style="color:#fff;font:16px sans-serif;padding:40px;line-height:1.8">このブラウザでは WebGL（3D 表示）が使えないため、ゲームを起動できませんでした。<br>Chrome / Edge / Firefox / Safari の最新版でお試しください。</div>';
+  throw e;
+}
+renderer.info.autoReset = false;
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); game.state === 'playing' && game.togglePause(); });
 const basePR = TEST ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5);
 let pixelRatio = basePR;
 renderer.setPixelRatio(pixelRatio);
@@ -82,6 +90,11 @@ document.getElementById('start-btn').addEventListener('click', () => game.start(
 document.getElementById('retry-btn').addEventListener('click', () => game.restart());
 document.getElementById('mute').addEventListener('click', () => { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); });
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (game.state === 'playing') game.togglePause(); audio.ctx && audio.ctx.suspend(); }
+  else if (audio.ctx) audio.ctx.resume();
+});
+
 // 解像度の自動調整（重い環境で fps を保つ）
 let fpsAcc = 0, fpsFrames = 0, fps = 60, lowTimer = 0;
 function autoQuality(dt) {
@@ -99,10 +112,12 @@ let last = performance.now();
 let elapsed = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const rawDt = Math.min(0.05, (now - last) / 1000);
+  const realDt = (now - last) / 1000;
+  const rawDt = Math.min(0.05, realDt);
   last = now;
   elapsed += rawDt;
   autoQuality(rawDt);
+  renderer.info.reset();
 
   // キー操作
   if (input.hit('Enter') || input.hit('TouchStart')) {
@@ -113,7 +128,7 @@ function frame(now) {
   if (input.hit('KeyP') || input.hit('Escape')) game.togglePause();
   input.endFrame();
 
-  game.update(rawDt);
+  game.update(rawDt, realDt);
   const B = game.player.body;
   if (game.state === 'title') chase.updateTitle(rawDt, B);
   else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake });

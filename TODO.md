@@ -29,5 +29,5 @@
 - [x] 27. Polish 2 周目
 - [x] 28. Polish 3 周目
 - [x] 29. Polish 4 周目
-- [ ] 30. Polish 5 周目
+- [x] 30. Polish 5 周目
 - [ ] 31. GitHub Pages 公開の最終確認
