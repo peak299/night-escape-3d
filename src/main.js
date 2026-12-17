@@ -11,6 +11,7 @@ import { Input } from './input.js';
 import { ChaseCamera } from './camera.js';
 import { SpeedLines } from './fx/speedlines.js';
 import { Game } from './game/game.js';
+import { TuningPanel } from './ui/tuning.js';
 import { damp } from './util.js';
 import { loadCopTemplate } from './vehicles/copModel.js';
 import { setCopTemplate } from './vehicles/carModel.js';
@@ -67,6 +68,7 @@ const speedLines = new SpeedLines(camera);
 // パトカーの 3D モデルを読み込む（失敗したら自作のパトカー）。?nocopmodel で失敗時の動作を試せる
 setCopTemplate(await loadCopTemplate(params.has('nocopmodel') ? 'missing.glb' : copModelUrl));
 const game = new Game({ scene, audio, hud, input, fx });
+const tuning = new TuningPanel(game.player.body.t, () => game.player.body);
 
 const size = new THREE.Vector2();
 const post = createPost(renderer, scene, camera, innerWidth * pixelRatio, innerHeight * pixelRatio);
@@ -131,6 +133,7 @@ function frame(now) {
   if (input.hit('KeyR') && game.state !== 'title') game.restart();
   if (input.hit('KeyM')) { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); }
   if (input.hit('KeyP') || input.hit('Escape')) game.togglePause();
+  if (input.hit('KeyT')) tuning.toggle();
   input.endFrame();
 
   game.update(rawDt, realDt);
@@ -167,6 +170,7 @@ function frame(now) {
   post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
 
   if (game.state === 'playing' || game.state === 'wrecking' || game.state === 'countdown') hud.update(game);
+  tuning.update();
 
   reflection.render(scene, camera);
   post.render();
@@ -177,6 +181,7 @@ requestAnimationFrame(frame);
 window.__NE = {
   ready: true,
   game,
+  tuning,
   chase,
   camera,
   glInfo() {

@@ -1,7 +1,8 @@
 // ゲーム本体：プレイヤー、警察、交通、スコア、ダメージ、演出のまとめ役
 import * as THREE from 'three';
 import { GAME, PLAYER_PARAMS, LANES } from '../config.js';
-import { CarBody } from '../vehicles/carBody.js';
+import { ArcadeBody } from '../vehicles/arcadeBody.js';
+import { loadTune } from '../ui/tuning.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { resolveBuildings, collideCars } from './collision.js';
 import { PoliceManager } from './police.js';
@@ -19,7 +20,8 @@ export class Game {
     this.state = 'title';
     this.best = Number(localStorage.getItem('ne3d-best') || 0);
 
-    const body = new CarBody({ ...PLAYER_PARAMS });
+    // プレイヤーはアーケード物理（操作の数値は調整パネル／ブラウザの保存から読む）。警察・一般車は CarBody のまま
+    const body = new ArcadeBody({ ...PLAYER_PARAMS }, loadTune());
     const model = createCarModel({ role: 'player' });
     scene.add(model.group);
     // ヘッドライト（SpotLight）
@@ -147,7 +149,7 @@ export class Game {
     } else if (this.state === 'title') {
       throttle = 0;
     }
-    P.steer = steerIn; // なめらかな追従は CarBody 側（HANDLING.steerRate）で行う
+    P.steer = steerIn; // なめらかな追従は ArcadeBody 側（steerRate）で行う
     // ニトロ
     const wasOn = P.nitroOn;
     P.nitroOn = nitroWant && P.nitro > (wasOn ? 0 : 8) && throttle >= 0;
