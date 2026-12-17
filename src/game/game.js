@@ -24,7 +24,7 @@ export class Game {
     // ヘッドライト（SpotLight）
     const heads = [];
     for (const sx of [-0.62, 0.62]) {
-      const s = new THREE.SpotLight(0xfff1dc, 220, 90, 0.42, 0.55, 1.4);
+      const s = new THREE.SpotLight(0xfff1dc, 160, 90, 0.42, 0.55, 1.4);
       s.position.set(sx, 0.75, 2.1);
       s.target.position.set(sx * 1.5, 0, 24);
       s.castShadow = false;
@@ -92,12 +92,12 @@ export class Game {
 
   start() {
     if (this.state === 'gameover') this.reset();
-    this.state = 'playing';
+    this.state = 'countdown';
+    this.countdown = 3;
+    this.lastCount = 4;
     this.hud.showPlaying();
     this.audio.init();
-    this.audio.setMusicIntensity(1, true);
-    this.hud.popup('ESCAPE!', 'big');
-    this.audio.alarm();
+    this.audio.setMusicIntensity(0, true);
   }
 
   restart() {
@@ -119,6 +119,18 @@ export class Game {
     const playing = this.state === 'playing';
     const wrecking = this.state === 'wrecking';
     if (this.state === 'paused') return;
+    if (this.state === 'countdown') {
+      this.countdown -= rawDt;
+      const n = Math.ceil(this.countdown);
+      if (n !== this.lastCount && n > 0) { this.lastCount = n; this.hud.countdown(String(n)); this.audio.blip(660, 0.15, 0.12, 'square'); }
+      if (this.countdown <= 0) {
+        this.state = 'playing';
+        this.hud.countdown('GO!');
+        this.audio.blip(1320, 0.4, 0.12, 'square');
+        this.audio.setMusicIntensity(1, true);
+        this.audio.alarm();
+      }
+    }
 
     if (playing || wrecking) this.time += playing ? dt : 0;
     const diff = this.difficulty();
@@ -145,7 +157,7 @@ export class Game {
     const h = dt / steps;
     let maxImpact = 0;
     for (let s = 0; s < steps; s++) {
-      if (this.state !== 'title') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn });
+      if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn });
       resolveBuildings(B, P.contact);
       if (P.contact.impact > maxImpact) { maxImpact = P.contact.impact; Object.assign(this.contact, P.contact); }
     }
@@ -156,7 +168,7 @@ export class Game {
       P.health -= 2.5 * dt;
     }
 
-    if (this.state !== 'title') {
+    if (this.state !== 'title' && this.state !== 'countdown') {
       this.police.update(dt, P, diff, (c, kind, u) => {
         if (c.impact > 9) { this.emitSparks(c.x, 0.5, c.z, 14, c.nx, c.nz, 12); this.puff(c.x, c.z, 6); }
         if (c.impact > 14 && u.dist < 60) { this.audio.crash(0.4); this.hud.popup('COP CRASHED +300', 'drift'); this.bonus += this.state === 'playing' ? 300 : 0; }
@@ -183,6 +195,8 @@ export class Game {
       // 手配レベル
       const t = this.time;
       const heat = 1 + (t > 30) + (t > 70) + (t > 120) + (t > 180);
+      const th = [0, 30, 70, 120, 180];
+      this.heatProgress = heat >= 5 ? 1 : (t - th[heat - 1]) / (th[heat] - th[heat - 1]);
       if (heat > this.heat) {
         this.heat = heat; this.maxHeat = Math.max(this.maxHeat, heat);
         this.hud.popup(`HEAT LEVEL ${heat}`, 'heat');
@@ -327,8 +341,8 @@ export class Game {
     this.audio.gameOverSting();
     const B = this.player.body;
     if (reason === 'WRECKED') {
-      for (let i = 0; i < 60; i++) this.fx.sparks.emit(B.x, 0.8, B.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.4, 1.2), 0.5, 0.1, 3, rand(0.8, 1.6), 0.3, 14, 0.5);
-      for (let i = 0; i < 14; i++) this.fx.sparks.emit(B.x + rand(-1, 1), rand(0.4, 1.4), B.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.4, 0.8), 1.6, 3, 1.4, 0.45, 0.08, -1, 1, 0.35);
+      for (let i = 0; i < 60; i++) this.fx.sparks.emit(B.x, 0.8, B.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.4, 1.2), 0.16, 0.04, 3, rand(0.8, 1.6), 0.3, 14, 0.5);
+      for (let i = 0; i < 14; i++) this.fx.sparks.emit(B.x + rand(-1, 1), rand(0.4, 1.4), B.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.4, 0.8), 1.0, 2.2, 1.2, 0.4, 0.06, -1, 1, 0.3);
     }
   }
 
@@ -407,7 +421,7 @@ export class Game {
     }
     if (this.state === 'wrecking' || (this.state === 'gameover' && this.endReason === 'WRECKED')) {
       if (Math.random() < 0.7) fx.smoke.emit(B.x + rand(-1, 1), 1, B.z + rand(-1, 1), rand(-0.5, 0.5), rand(2, 4), rand(-0.5, 0.5), rand(1.5, 3), 1, 5, 0.06, 0.06, 0.07, -0.6, 0.8, 0.6);
-      if (Math.random() < 0.5) fx.sparks.emit(B.x + rand(-0.8, 0.8), 0.9, B.z + rand(-0.8, 0.8), rand(-0.3, 0.3), rand(1.5, 3), rand(-0.3, 0.3), rand(0.3, 0.6), 0.9, 0.3, 1.6, 0.5, 0.1, -2, 1, 0.45);
+      if (Math.random() < 0.5) fx.sparks.emit(B.x + rand(-0.8, 0.8), 0.9, B.z + rand(-0.8, 0.8), rand(-0.3, 0.3), rand(1.5, 3), rand(-0.3, 0.3), rand(0.3, 0.6), 0.6, 0.2, 1.4, 0.45, 0.08, -2, 1, 0.4);
     }
     fx.sparks.update(dt);
     fx.smoke.update(dt);

@@ -11,7 +11,7 @@ export class HUD {
       score: $('score'), dist: $('dist'), best: $('best'), speed: $('speed'), gear: $('gear'),
       arc: $('speed-arc'), nitro: $('nitro-fill'), health: $('health-fill'), healthTxt: $('health-txt'),
       stars: $('stars'), cops: $('cops'), popups: $('popups'), bust: $('bust'), bustFill: $('bust-fill'),
-      titleBest: $('title-best'), mute: $('mute'), damage: $('damage-vignette'),
+      titleBest: $('title-best'), heatFill: $('heat-fill'), hint: $('hint'), count: $('countdown'), mute: $('mute'), damage: $('damage-vignette'),
     };
     this.map = $('minimap');
     this.mctx = this.map.getContext('2d');
@@ -32,6 +32,12 @@ export class HUD {
     this.el.pause.classList.remove('show');
     this.el.hud.classList.add('show');
     this.el.popups.innerHTML = '';
+  }
+  countdown(text) {
+    const c = this.el.count;
+    c.textContent = text;
+    c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');
+    if (text === 'GO!') { this.el.hint.classList.add('show'); setTimeout(() => this.el.hint.classList.remove('show'), 7000); }
   }
   showPause(on) { this.el.pause.classList.toggle('show', on); }
   setMuted(m) { this.el.mute.textContent = m ? '🔇 M' : '🔊 M'; }
@@ -90,6 +96,7 @@ export class HUD {
       this.el.stars.innerHTML = [1, 2, 3, 4, 5].map((i) => `<span class="${i <= g.heat ? 'on' : ''}">★</span>`).join('');
     }
     this.el.cops.textContent = `${g.police.units.length}`;
+    this.el.heatFill.style.width = `${Math.round((g.heatProgress || 0) * 100)}%`;
     const bust = Math.min(1, g.bustT / 3);
     this.el.bust.classList.toggle('show', bust > 0.02);
     this.el.bustFill.style.width = `${bust * 100}%`;

@@ -52,6 +52,9 @@ try {
   const shots = (process.env.SHOTS || 'play').split(',');
   if (shots.includes('play')) {
     await page.keyboard.press('Enter');
+    await page.waitForTimeout(1200);
+    await page.screenshot({ path: `${OUT}/02a-countdown.png` });
+    await page.waitForTimeout(2600);
     await page.keyboard.down('ArrowUp');
     await page.waitForTimeout(3500);
     await page.screenshot({ path: `${OUT}/02-drive.png` });
@@ -71,13 +74,15 @@ try {
     writeFileSync(`${OUT}/state.json`, JSON.stringify(st, null, 2));
     await page.keyboard.up('ArrowUp');
     await page.evaluate(() => window.__NE.debugKill && window.__NE.debugKill());
-    await page.waitForTimeout(2500);
+    await page.waitForFunction(() => window.__NE.game.state === 'gameover', null, { timeout: 15000 });
+    await page.waitForTimeout(800);
     await page.screenshot({ path: `${OUT}/05-gameover.png` });
-    await page.keyboard.press('KeyR');
     await page.waitForTimeout(1500);
+    await page.keyboard.press('KeyR');
+    await page.waitForTimeout(4500);
     const st2 = await page.evaluate(() => window.__NE.debugState());
     console.log('AFTER RESTART:', JSON.stringify(st2));
-    if (st2.state !== 'playing') { errors.push('restart failed: state=' + st2.state); }
+    if (st2.state !== 'playing' && st2.state !== 'countdown') { errors.push('restart failed: state=' + st2.state); }
   }
   await browser.close();
 } catch (e) {

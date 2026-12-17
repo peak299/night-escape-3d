@@ -146,7 +146,7 @@ function frame(now) {
   u.uDamage.value = playing ? Math.max(0, 1 - game.player.health / 35) : 0;
   post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
 
-  if (game.state === 'playing' || game.state === 'wrecking') hud.update(game);
+  if (game.state === 'playing' || game.state === 'wrecking' || game.state === 'countdown') hud.update(game);
 
   reflection.render(scene, camera);
   post.render();

@@ -29,7 +29,8 @@
     text-shadow: 0 0 10px var(--gold), 0 0 30px #c80; letter-spacing: 0; }
   @keyframes flicker { 0%, 18%, 22%, 62%, 64%, 100% { opacity: 1 } 20%, 63% { opacity: .55 } }
   .tagline { margin-top: 14px; font-size: 14px; letter-spacing: .5em; color: #d7c8ff; opacity: .85; }
-  .start { margin-top: 42px; padding: 14px 44px; font-size: 18px; font-weight: 800; letter-spacing: .3em; color: #fff; background: rgba(255,63,180,.15);
+  .rule { margin-top: 18px; font-size: 14px; color: #fff; opacity: .9; letter-spacing: .06em; text-shadow: 0 0 8px #000; }
+  .start { margin-top: 34px; padding: 14px 44px; font-size: 18px; font-weight: 800; letter-spacing: .3em; color: #fff; background: rgba(255,63,180,.15);
     border: 2px solid var(--pink); border-radius: 4px; box-shadow: 0 0 18px rgba(255,63,180,.6), inset 0 0 14px rgba(255,63,180,.4);
     text-shadow: 0 0 8px var(--pink); cursor: pointer; animation: pulse 1.6s ease-in-out infinite; font-family: inherit; }
   @keyframes pulse { 50% { box-shadow: 0 0 34px rgba(255,63,180,.95), inset 0 0 22px rgba(255,63,180,.6); transform: scale(1.03); } }
@@ -56,6 +57,15 @@
   #bust .bar { height: 6px; background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; margin-top: 4px; }
   #bust-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3a7bff, #ff3050); }
   #bust .label { color: #ff6a80; opacity: 1; animation: starflash .4s steps(2) infinite; }
+  .heatbar { width: 150px; height: 3px; margin: 4px auto 0; background: rgba(255,255,255,.15); }
+  #heat-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3a7bff, #ff3050); box-shadow: 0 0 6px #ff3050; transition: width .3s; }
+  #countdown { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 120px; font-weight: 900; font-style: italic; opacity: 0;
+    color: #fff; text-shadow: 0 0 20px var(--pink), 0 0 50px var(--pink); }
+  #countdown.go { animation: count 0.95s ease-out forwards; }
+  @keyframes count { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); } 10% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.8); } }
+  #hint { position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%); padding: 8px 18px; font-size: 14px; letter-spacing: .08em; white-space: nowrap;
+    background: rgba(10,4,30,.6); border: 1px solid rgba(63,240,255,.5); border-radius: 3px; opacity: 0; transition: opacity .6s; }
+  #hint.show { opacity: 1; }
   #minimap { position: absolute; top: 16px; right: 18px; width: 170px; height: 170px; filter: drop-shadow(0 0 10px rgba(255,63,180,.35)); }
   #hud .bl { position: absolute; left: 22px; bottom: 22px; width: min(300px, 40vw); }
   .bar2 { position: relative; height: 14px; margin-top: 6px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.25); transform: skewX(-18deg); overflow: hidden; }
@@ -123,6 +133,7 @@
     <div class="escape">ESCAPE<span class="three">3D</span></div>
   </div>
   <div class="tagline">RUN · DRIFT · SURVIVE</div>
+  <div class="rule">警察から逃げ続けろ。走った距離がスコア。ニアミスとドリフトでボーナス。</div>
   <button id="start-btn" class="start clickable">PRESS ENTER</button>
   <div class="controls">
     <div><kbd>↑</kbd><kbd>W</kbd> アクセル</div><div><kbd>↓</kbd><kbd>S</kbd> ブレーキ / バック</div>
@@ -141,11 +152,14 @@
   </div>
   <div class="tc">
     <div id="stars"></div>
+    <div class="heatbar"><div id="heat-fill"></div></div>
     <div class="copline">PURSUIT UNITS <span id="cops" class="num">0</span></div>
     <div id="bust"><div class="label">BUSTED…</div><div class="bar"><div id="bust-fill"></div></div></div>
   </div>
   <canvas id="minimap" width="170" height="170"></canvas>
   <div id="popups"></div>
+  <div id="countdown"></div>
+  <div id="hint">SPACE ニトロ　·　SHIFT ドリフト　·　車のすぐ横をすり抜けるとボーナス！</div>
   <div class="bl">
     <div class="label">HULL</div>
     <div class="bar2"><div id="health-fill" class="fill"></div><span id="health-txt" class="num">100</span></div>

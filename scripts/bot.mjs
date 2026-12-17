@@ -14,6 +14,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(`http://localhost:${PORT}/?test=1`);
 await page.waitForFunction(() => window.__NE && window.__NE.ready);
 await page.keyboard.press('Enter');
+await page.waitForTimeout(3500);
 await page.evaluate((s) => { window.__NE.debugAutopilot(true); window.__NE.debugSkip(s); }, Number(process.env.SKIP || 0));
 for (let t = 0; t < SECS; t += 5) {
   await page.waitForTimeout(5000);
