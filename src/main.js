@@ -9,6 +9,7 @@ import { AudioEngine } from './audio/audio.js';
 import { HUD } from './ui/hud.js';
 import { Input } from './input.js';
 import { ChaseCamera } from './camera.js';
+import { SpeedLines } from './fx/speedlines.js';
 import { Game } from './game/game.js';
 import { damp } from './util.js';
 
@@ -50,6 +51,8 @@ const hud = new HUD();
 const input = new Input();
 input.bindTouch(document);
 const chase = new ChaseCamera(camera);
+scene.add(camera);
+const speedLines = new SpeedLines(camera);
 const game = new Game({ scene, audio, hud, input, fx });
 
 const size = new THREE.Vector2();
@@ -115,6 +118,7 @@ function frame(now) {
   if (game.state === 'title') chase.updateTitle(rawDt, B);
   else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake });
 
+  speedLines.update(rawDt, game.state === 'playing' ? B.speed : 0, game.player.nitroOn);
   city.update(B.x, B.z, rawDt);
   lights.follow(B.x, B.z);
   sky.userData.update(camera, elapsed);

@@ -157,7 +157,10 @@ export class Game {
     }
 
     if (this.state !== 'title') {
-      this.police.update(dt, P, diff, (c, kind) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 10, c.nx, c.nz, 12); });
+      this.police.update(dt, P, diff, (c, kind, u) => {
+        if (c.impact > 9) { this.emitSparks(c.x, 0.5, c.z, 14, c.nx, c.nz, 12); this.puff(c.x, c.z, 6); }
+        if (c.impact > 14 && u.dist < 60) { this.audio.crash(0.4); this.hud.popup('COP CRASHED +300', 'drift'); this.bonus += this.state === 'playing' ? 300 : 0; }
+      });
       this.traffic.update(dt, P, this.allBodies(), (c) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 8, c.nx, c.nz, 10); });
       this.carCollisions();
       this.nearMissCheck();
@@ -279,6 +282,7 @@ export class Game {
     if (dmg > 2) this.flash = Math.min(1, this.flash + 0.25 + k * 0.6);
     this.audio.crash(k);
     this.emitSparks(c.x, 0.6, c.z, 10 + Math.floor(k * 40), c.nx, c.nz, 6 + impact * 0.6);
+    if (impact > 10) this.puff(c.x, c.z, 3 + Math.floor(k * 8));
     if (playing && dmg > 6) this.hud.damageFlash();
   }
 
@@ -338,6 +342,10 @@ export class Game {
       heat: this.maxHeat, time: this.time, best: this.best, isBest,
     });
     this.audio.setMusicIntensity(0, false);
+  }
+
+  puff(x, z, n) {
+    for (let i = 0; i < n; i++) this.fx.smoke.emit(x + rand(-1, 1), 0.6, z + rand(-1, 1), rand(-2, 2), rand(0.5, 2), rand(-2, 2), rand(0.8, 1.6), 1, 4, 0.5, 0.48, 0.52, -0.3, 1.5, 0.4);
   }
 
   emitSparks(x, y, z, n, nx = 0, nz = 0, speed = 8) {
