@@ -12,6 +12,8 @@
     "drift": "node scripts/drift-test.mjs",
     "drift-bot": "node scripts/drift-bot.mjs",
     "bot": "node scripts/bot.mjs",
+    "arcade": "node scripts/arcade-test.mjs",
+    "feel": "node scripts/feel-bot.mjs",
     "build:single": "node scripts/build-single.mjs"
   },
   "dependencies": {

@@ -16,7 +16,7 @@ await page.goto(`http://localhost:${PORT}/?test=1`);
 await page.waitForFunction(() => window.__NE && window.__NE.ready);
 await page.keyboard.press('Enter');
 await page.waitForTimeout(3500);
-await page.evaluate((s) => {
+await page.evaluate(({ s, POL }) => {
   window.__NE.debugAutopilot(true); window.__NE.debugSkip(s);
   // 0.05 秒ごとにスライド角（車の向きと進む向きのずれ）と警察との距離を記録する
   const st = { n: 0, normal: { n: 0, sum: 0, max: 0, over6: 0, over10: 0 }, nitro: { n: 0, sum: 0, max: 0, over6: 0, over10: 0 }, copSum: 0, cop30: 0, cop15: 0, t0: performance.now(), tEnd: 0, hpMin: 100 };
@@ -63,6 +63,7 @@ await page.evaluate((s) => {
   };
   setInterval(() => {
     const g = window.__NE.game, B = g.player.body;
+    for (const u of g.police.units) Object.assign(u.body.p, POL); // POLICE='{"gripLimit":25}' で警察の数値を試せる
     if (g.state !== 'playing') { if (!st.tEnd) st.tEnd = performance.now(); return; }
     st.n++;
     const beta = (Math.atan2(Math.abs(B.vL), Math.max(Math.abs(B.vF), 1)) * 180) / Math.PI;
@@ -79,7 +80,7 @@ await page.evaluate((s) => {
     if (isFinite(d)) { st.copSum += Math.min(d, 300); if (d < 30) st.cop30++; if (d < 15) st.cop15++; }
     st.hpMin = Math.min(st.hpMin, g.player.health);
   }, 50);
-}, Number(process.env.SKIP || 0));
+}, { s: Number(process.env.SKIP || 0), POL: JSON.parse(process.env.POLICE || '{}') });
 for (let t = 0; t < SECS; t += 5) {
   await page.waitForTimeout(5000);
   const s = await page.evaluate(() => ({ ...window.__NE.debugState(), ai: window.__NE.debugAI(), near: window.__NE.game.nearMisses }));
