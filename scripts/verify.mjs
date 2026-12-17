@@ -11,8 +11,9 @@ const { chromium } = require('playwright');
 
 const PORT = 4173;
 // BASE_URL を指定すると、その URL（公開版など）を検証する
+// .html で終わる URL（例: file:///…/night-escape-3d-play.html）なら、その 1 ファイル版を開く
 const BASE = process.env.BASE_URL;
-const URL = BASE ? `${BASE.replace(/\/$/, '')}/?test=1` : `http://localhost:${PORT}/?test=1`;
+const URL = !BASE ? `http://localhost:${PORT}/?test=1` : /\.html$/.test(BASE) ? `${BASE}?test=1` : `${BASE.replace(/\/$/, '')}/?test=1`;
 const OUT = 'screenshots';
 mkdirSync(OUT, { recursive: true });
 
@@ -40,6 +41,7 @@ try {
   page.on('console', (m) => {
     const t = m.text();
     if (m.type() === 'error') errors.push(t);
+    else if (m.type() === 'warning' && /\[cop model\]/.test(t)) errors.push(t); // パトカーの GLB が読めず自作モデルに戻った
     else if (m.type() === 'warning' && /WebGL|GL_|THREE|shader/i.test(t)) warnings.push(t);
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + (e.stack || e.message)));

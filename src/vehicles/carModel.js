@@ -2,6 +2,12 @@
 // ボディ・キャビンは側面プロファイルを押し出して作り、幅を絞って丸みを出す。
 import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
+import { createCopFromTemplate } from './copModel.js';
+import { createPlayerCar } from './playerCar.js';
+
+// 読み込めた GLB のパトカー（null なら自作のパトカーを使う）
+let copTemplate = null;
+export function setCopTemplate(t) { copTemplate = t; }
 
 const TYPES = {
   coupe: { len: 4.5, width: 1.98, wheelR: 0.37, wf: 1.42, wr: -1.4, hoodH: 0.82, noseH: 0.6, beltH: 0.94, deckH: 0.97, rearTop: 0.78, cowlZ: 0.75, cabRear: -1.25, roofRear: -0.55, roofFront: 0.15, roofH: 1.3, cabW: 1.56 },
@@ -208,12 +214,35 @@ export function radialTexture() {
   return radial;
 }
 
+// 接地影（ぼかした黒い楕円）の材質
+export function blobMaterial() {
+  const M = sharedMats();
+  if (!M.blob) M.blob = new THREE.MeshBasicMaterial({ map: radialTexture(), color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+  return M.blob;
+}
+
+// ヘッドライトの光の筋（フォグの中に見える円すい）の材質
+export function beamMaterial() {
+  const M = sharedMats();
+  if (!M.beam) {
+    M.beam = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      uniforms: { uColor: { value: new THREE.Color(0.55, 0.5, 0.42) } },
+      vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; void main(){ vT = 0.5 - position.y / 18.0; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: 'uniform vec3 uColor; varying float vT; varying vec3 vN; varying vec3 vV; void main(){ float edge = pow(abs(dot(vN, vV)), 1.5); float a = pow(1.0 - clamp(vT,0.0,1.0), 2.2) * edge * 0.22; gl_FragColor = vec4(uColor * a, 1.0); }',
+    });
+  }
+  return M.beam;
+}
+
 /**
  * @param {object} opt { type, color, role: 'player'|'police'|'civilian' }
  */
 export function createCarModel(opt = {}) {
   const type = opt.type || 'sedan';
   const role = opt.role || 'civilian';
+  if (role === 'player') return createPlayerCar({ blobMat: blobMaterial(), beamMat: beamMaterial(), radial: radialTexture() });
+  if (role === 'police' && copTemplate) return createCopFromTemplate(copTemplate, blobMaterial());
   const G = buildGeometries(type);
   const o = G.o;
   const M = sharedMats();
@@ -242,8 +271,7 @@ export function createCarModel(opt = {}) {
   chassis.add(roof);
 
   // 接地影（ぼかした黒い楕円）
-  if (!shared.blob) shared.blob = new THREE.MeshBasicMaterial({ map: radialTexture(), color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(o.width + 1.4, o.len + 1.6), shared.blob);
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(o.width + 1.4, o.len + 1.6), blobMaterial());
   blob.rotation.x = -Math.PI / 2;
   blob.position.y = 0.035;
   blob.renderOrder = 1;
@@ -308,19 +336,11 @@ export function createCarModel(opt = {}) {
   let underglow = null;
   if (role === 'player') {
     // ヘッドライトのビーム
-    if (!shared.beam) {
-      shared.beam = new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-        uniforms: { uColor: { value: new THREE.Color(0.55, 0.5, 0.42) } },
-        vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; void main(){ vT = 0.5 - position.y / 18.0; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-        fragmentShader: 'uniform vec3 uColor; varying float vT; varying vec3 vN; varying vec3 vV; void main(){ float edge = pow(abs(dot(vN, vV)), 1.5); float a = pow(1.0 - clamp(vT,0.0,1.0), 2.2) * edge * 0.22; gl_FragColor = vec4(uColor * a, 1.0); }',
-      });
-    }
     const beamGeo = new THREE.ConeGeometry(3.2, 18, 20, 1, true);
     beamGeo.translate(0, -9, 0);
     beamGeo.rotateX(-Math.PI / 2);
     for (const sx of [-1, 1]) {
-      const beam = new THREE.Mesh(beamGeo, shared.beam);
+      const beam = new THREE.Mesh(beamGeo, beamMaterial());
       beam.position.set(sx * (o.width / 2 - 0.36), o.noseH - 0.04, L - 0.05);
       beam.rotation.x = 0.06;
       beam.renderOrder = 7;
@@ -401,7 +421,7 @@ export function syncCarModel(model, car, dt) {
   model.group.position.set(car.x, 0, car.z);
   model.group.rotation.y = car.heading;
   for (const w of model.wheels) {
-    w.spin.rotation.x = car.wheelSpin;
+    w.spin.rotation.x = car.wheelSpin * (model.spinScale || 1);
     if (w.front) w.pivot.rotation.y = car.wheelAngle;
   }
   // 車体のロールとピッチ
@@ -410,5 +430,6 @@ export function syncCarModel(model, car, dt) {
   model.chassis.rotation.z += (roll - model.chassis.rotation.z) * Math.min(1, dt * 6);
   model.chassis.rotation.x += (pitch - model.chassis.rotation.x) * Math.min(1, dt * 5);
   const brake = car.braking ? 1 : 0;
-  model.tailMat.color.setRGB(1.6 + brake * 4, 0.05 + brake * 0.1, 0.08 + brake * 0.1);
+  if (model.setBrake) model.setBrake(brake);
+  else model.tailMat.color.setRGB(1.6 + brake * 4, 0.05 + brake * 0.1, 0.08 + brake * 0.1);
 }

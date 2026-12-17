@@ -12,6 +12,9 @@ import { ChaseCamera } from './camera.js';
 import { SpeedLines } from './fx/speedlines.js';
 import { Game } from './game/game.js';
 import { damp } from './util.js';
+import { loadCopTemplate } from './vehicles/copModel.js';
+import { setCopTemplate } from './vehicles/carModel.js';
+import copModelUrl from './assets/models/cop.glb?url';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -61,6 +64,8 @@ input.bindTouch(document);
 const chase = new ChaseCamera(camera);
 scene.add(camera);
 const speedLines = new SpeedLines(camera);
+// パトカーの 3D モデルを読み込む（失敗したら自作のパトカー）。?nocopmodel で失敗時の動作を試せる
+setCopTemplate(await loadCopTemplate(params.has('nocopmodel') ? 'missing.glb' : copModelUrl));
 const game = new Game({ scene, audio, hud, input, fx });
 
 const size = new THREE.Vector2();

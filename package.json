@@ -9,7 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "verify": "node scripts/verify.mjs",
     "handling": "node scripts/handling-test.mjs",
-    "bot": "node scripts/bot.mjs"
+    "bot": "node scripts/bot.mjs",
+    "build:single": "node scripts/build-single.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

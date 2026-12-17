@@ -62,6 +62,12 @@ npm run build && npm run verify
 
 ヘッドレスブラウザで起動して WebGL エラーを検出し、`screenshots/` に画面を保存します。
 
+```bash
+npm run build:single
+```
+
+JS・CSS・パトカーのモデルまで全部を 1 つの HTML に埋め込んだ `night-escape-3d-play.html` を作ります（ダブルクリックで開くだけで遊べます。リポジトリには入れていません）。
+
 ## 🌐 公開のしくみ
 
 `main` または `claude/` で始まるブランチに push すると、GitHub Actions（`.github/workflows/deploy.yml`）が自動でビルドし、
@@ -75,6 +81,15 @@ npm run build && npm run verify
 
 ## 📦 技術メモ
 
-- three.js + Vite。車・ビル・看板・路面などの見た目と、音（エンジン・サイレン・BGM）はすべてコードで生成しています。外部の 3D モデル・画像・音声ファイルは使っていません。
-- 看板の文字や警察車両の「PURSUIT」表記は架空のものです。
+- three.js + Vite。プレイヤーの車・一般車・ビル・看板・路面などの見た目と、音（エンジン・サイレン・BGM）はコードで生成しています。外部のファイルは、パトカーの 3D モデル 1 つだけです（下のクレジット）。
+- パトカーのモデルは `src/assets/models/cop.glb`（約 1.2MB）。読み込めなかったときは、コードで作ったパトカーに自動で戻ります。
+- 看板の文字や警察車両の「PURSUIT」表記は架空のものです。実在の警察名・ロゴは使っていません。
 - 設計は [SPEC.md](SPEC.md)、作業の記録は [PROGRESS.md](PROGRESS.md)、作業リストは [TODO.md](TODO.md) にあります。
+
+## 🙏 クレジット
+
+- **"Fairheaven LT '80 Cop Cruiser (Low-Poly Model)"**：Daniel Zhabotinsky
+  - 入手元：https://sketchfab.com/3d-models/fairheaven-lt-80-cop-cruiser-low-poly-model-61766c1e6e1e4b2b803c174f33433a74
+  - ライセンス：[CC BY 4.0](http://creativecommons.org/licenses/by/4.0/)
+  - 改変しています：エンブレム（バッジ）部品を削除、ナンバープレートを無地に、車体の「POLICE」表記・番号・標語・国旗・「911」表記を塗りつぶし、タイヤ側面の文字をぼかし、テクスチャを縮小（約 16MB → 約 1.2MB）、材質（反射・ガラス）を調整。ゲーム側で赤青のライトバー、「PURSUIT」表記、ライトの光、接地影を付け足しています。
+  - 改変の手順は `scripts/tools/optimize-cop-model.mjs`、改変前のファイルは `assets-src/models/` にあります。

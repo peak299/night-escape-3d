@@ -20,13 +20,13 @@ export class Game {
     this.best = Number(localStorage.getItem('ne3d-best') || 0);
 
     const body = new CarBody({ ...PLAYER_PARAMS });
-    const model = createCarModel({ type: 'coupe', role: 'player', color: 0xff1f4b });
+    const model = createCarModel({ role: 'player' });
     scene.add(model.group);
     // ヘッドライト（SpotLight）
     const heads = [];
-    for (const sx of [-0.62, 0.62]) {
+    for (const sx of [-0.52, 0.52]) {
       const s = new THREE.SpotLight(0xfff1dc, 160, 90, 0.42, 0.55, 1.4);
-      s.position.set(sx, 0.75, 2.1);
+      s.position.set(sx, 0.55, 2.15);
       s.target.position.set(sx * 1.5, 0, 24);
       s.castShadow = false;
       model.group.add(s, s.target);
@@ -439,6 +439,7 @@ export class Game {
     // 見た目の同期
     syncCarModel(P.model, B, dt);
     P.model.underglow.material.color.setRGB(P.nitroOn ? 0.4 : 0.1, P.nitroOn ? 0.6 : 0.9, P.nitroOn ? 2.4 : 1.6);
+    if (P.model.update) P.model.update(dt, { nitro: P.nitroOn, throttle: B.throttle, speed: B.speed });
     this.traffic.sync(dt);
   }
 }

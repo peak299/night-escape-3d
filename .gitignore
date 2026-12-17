@@ -4,3 +4,4 @@ screenshots/
 *.log
 .DS_Store
 night-escape-3d-play.html
+dist-single/
