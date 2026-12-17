@@ -147,7 +147,7 @@ export class Game {
     } else if (this.state === 'title') {
       throttle = 0;
     }
-    P.steer = damp(P.steer, steerIn, steerIn === 0 ? 10 : 7, dt);
+    P.steer = steerIn; // なめらかな追従は CarBody 側（HANDLING.steerRate）で行う
     // ニトロ
     const wasOn = P.nitroOn;
     P.nitroOn = nitroWant && P.nitro > (wasOn ? 0 : 8) && throttle >= 0;
@@ -221,7 +221,7 @@ export class Game {
       if (P.health <= 0) { P.health = 0; this.endGame('WRECKED'); }
     }
     if (wrecking) {
-      this.wreckT += rawDt;
+      this.wreckT += Math.min(0.25, realDt); // 実時間で進める（低 fps でもゲームオーバー画面が遅れない）
       this.timeScale = damp(this.timeScale, 0.25, 3, rawDt);
       if (this.wreckT > 2.2) this.showGameOver();
     }

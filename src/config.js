@@ -15,15 +15,15 @@ export const PLAYER_PARAMS = {
   nitroSpeed: 82,
   accel: 17,
   nitroAccel: 1.8,
-  grip: 7.5,
-  slideGrip: 3.0,
+  // 曲がり方・グリップの数値は src/vehicles/carBody.js の先頭（HANDLING）にまとめてあります。
+  // プレイヤーだけ変えたいときは、ここに同じ名前で書くと上書きできます（例: gripLimit: 28）。
 };
 
 export const POLICE_BASE = {
   maxSpeed: 50,
   accel: 15,
-  grip: 9,
-  slideGrip: 4.5,
+  gripLimit: 22, // 警察はプレイヤー（26）より少しグリップが弱い。無理に追うと曲がり角で外へふくらむので、交差点で振り切れる。大きくすると警察が手ごわくなる
+  steerRate: 5, // AI はハンドルを素早く切る
   mass: 1.15,
 };
 
