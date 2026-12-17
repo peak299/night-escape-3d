@@ -59,9 +59,12 @@
   タブ非表示で自動ポーズ＆音を停止。WebGL が使えない時は日本語の案内を表示。コンテキスト喪失時はポーズ。カウントダウンは実時間で進める。
   fps が 42 を下回り続けると解像度を自動で下げる仕組み（初期実装から）も維持。
 
-## 残りの作業（このセッション終了時点）
-- **GitHub への push が権限エラー（403：Claude GitHub App が未接続）で通らなかった**ため、コミットはこの環境のローカルにのみ存在する。
-  GitHub の接続を直してから `git push -u origin claude/peaceful-hamilton-dycui9` を実行すれば、Actions が自動でビルド・公開する。
-- そのため TODO 31「GitHub Pages 公開の最終確認」は未完了。push 後に Actions の成功と `https://peak299.github.io/night-escape-3d/` の表示を確認する。
-  404 の場合は README の手順（Settings → Pages → Branch: gh-pages）を一度だけ行う。
-- 実機（GPU・スピーカー）での確認はできていない（検証はソフトウェア WebGL・音は無音環境）。音量バランスと操作感は実際に遊んで微調整の余地あり。
+## 公開の確認（セッション 1 の最後）
+- GitHub 再接続後に push → Actions「Build & Deploy to GitHub Pages」成功 → gh-pages ブランチ作成。
+- Actions からの push だけでは Pages が自動で有効にならなかったため、Settings → Pages（Branch: gh-pages / root）を手動で一度設定してもらった。
+- 公開 URL https://peak299.github.io/night-escape-3d/ が HTTP 200。`BASE_URL=... npm run verify` で公開版を検証：
+  WebGL2 で起動、走行・ニトロ・警察の追跡・ゲームオーバー・R でリスタートまで動作、エラー 0。
+- TODO は全項目完了。
+
+## 残りの作業
+- 実機（GPU・スピーカー）での確認はまだ（検証はソフトウェア WebGL で、音は聞けない環境）。音量バランスと操作感は実際に遊んで微調整の余地あり。
