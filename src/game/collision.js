@@ -79,6 +79,7 @@ export function resolveBuildings(car, out) {
         // 角の衝突で車体が回る
         const rx = px - car.x, rz = pz - car.z;
         car.yawRate += (rz * jx - rx * jz) * 0.06;
+        if (car.bump) car.bump(-vn); // ぶつかってすべったときは、ドリフトの曲がり方にしない
         if (-vn > out.impact) {
           out.impact = -vn;
           out.x = px; out.z = pz; out.nx = p.nx; out.nz = p.nz;
@@ -128,6 +129,8 @@ export function collideCars(a, b, out) {
   const rax = cx - a.x, raz = cz - a.z, rbx = cx - b.x, rbz = cz - b.z;
   a.yawRate += (raz * -J * bnx - rax * -J * bnz) * 0.05 * ima;
   b.yawRate += (rbz * J * bnx - rbx * J * bnz) * 0.05 * imb;
+  if (a.bump) a.bump(-vrel);
+  if (b.bump) b.bump(-vrel);
   if (out) { out.x = cx; out.z = cz; out.nx = bnx; out.nz = bnz; }
   return -vrel;
 }

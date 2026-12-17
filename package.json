@@ -9,6 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "verify": "node scripts/verify.mjs",
     "handling": "node scripts/handling-test.mjs",
+    "drift": "node scripts/drift-test.mjs",
+    "drift-bot": "node scripts/drift-bot.mjs",
     "bot": "node scripts/bot.mjs",
     "build:single": "node scripts/build-single.mjs"
   },

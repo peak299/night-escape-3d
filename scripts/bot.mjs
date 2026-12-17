@@ -72,6 +72,8 @@ await page.evaluate((s) => {
     else if (B.speed > 8) {
       const k = g.player.nitroOn ? st.nitro : st.normal;
       k.n++; k.sum += beta; k.max = Math.max(k.max, beta); if (beta > 6) k.over6++; if (beta > 10) k.over10++;
+      // 大きくすべった瞬間の状況を記録（原因調べ用。SUMMARY の bigSlip に出る）
+      if (beta > 6 && (st.big || (st.big = [])).length < 30) st.big.push({ t: +g.time.toFixed(2), beta: +beta.toFixed(1), kmh: Math.round(B.speed * 3.6), vF: +B.vF.toFixed(1), steerIn: +(B.steerIn || 0).toFixed(2), drift: +(B.drift || 0).toFixed(2), sliding: !!B.sliding, thr: B.throttle, rev: !!(g.ap2 && g.ap2.rev > 0), turning: !!(g.ap2 && g.ap2.turn), sinceHit: Math.round(performance.now() - st.lastHit), cop: Math.round(d0) });
     }
     const d = g.police.nearest(B.x, B.z).dist;
     if (isFinite(d)) { st.copSum += Math.min(d, 300); if (d < 30) st.cop30++; if (d < 15) st.cop15++; }
@@ -91,7 +93,7 @@ const sum = await page.evaluate(() => {
     end: g.state, gameTime: Math.round(g.time), score: g.score, health: Math.round(g.player.health), hpMin: Math.round(st.hpMin), heat: g.heat,
     normal: f(st.normal), nitro: f(st.nitro),
     copAvgDist: Math.round(st.copSum / Math.max(1, st.n)), copWithin30pct: +((100 * st.cop30) / Math.max(1, st.n)).toFixed(1), copWithin15pct: +((100 * st.cop15) / Math.max(1, st.n)).toFixed(1),
-    stuck: window.__NE.debugAI().stuck, hits: st.hits, wallLog: st.wallLog || [], samplesNearHit: st.hitSamples || 0,
+    stuck: window.__NE.debugAI().stuck, hits: st.hits, bigSlip: st.big || [], wallLog: st.wallLog || [], samplesNearHit: st.hitSamples || 0,
   };
 });
 await page.screenshot({ path: 'screenshots/bot.png' });

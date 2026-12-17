@@ -161,7 +161,7 @@ export class Game {
     let maxImpact = 0;
     for (let s = 0; s < steps; s++) {
       if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn });
-      resolveBuildings(B, P.contact);
+      if (!this.debugNoWalls) resolveBuildings(B, P.contact); // debugNoWalls はドリフト計測用（ふだんは常に判定する）
       if (P.contact.impact > maxImpact) { maxImpact = P.contact.impact; Object.assign(this.contact, P.contact); }
     }
     if (maxImpact > 3) this.onPlayerHit(maxImpact, this.contact, 'wall');
