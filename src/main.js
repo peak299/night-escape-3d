@@ -168,5 +168,7 @@ window.__NE = {
     };
   },
   debugSkip(sec) { game.time += sec; },
+  debugAutopilot(on) { game.autopilot = on; },
+  debugAI() { return { stuck: game.police.stuckEvents || 0, dists: game.police.units.map((u) => Math.round(u.dist)), speeds: game.police.units.map((u) => Math.round(u.body.speed * 3.6)) }; },
   debugKill() { game.player.health = 0; },
 };

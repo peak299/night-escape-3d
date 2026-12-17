@@ -41,14 +41,15 @@ export class PoliceManager {
     for (const l of this.lights) l.intensity = 0;
   }
 
-  spawn(player, diff, near = false) {
+  spawn(player, diff, near = false, forceAhead = false) {
     const u = this.pool.find((p) => !p.active);
     if (!u) return null;
     for (let tries = 0; tries < 30; tries++) {
-      const ahead = !near && Math.random() < diff.aheadChance;
-      const base = ahead ? player.heading : player.heading + Math.PI;
-      const ang = base + rand(-1.3, 1.3);
-      const dist = near ? rand(55, 80) : rand(135, 185);
+      const ahead = !near && (forceAhead || Math.random() < diff.aheadChance);
+      // 先回り：プレイヤーの進行方向の先（正面または横道）に出現
+      const base = ahead ? Math.atan2(player.vx, player.vz) || player.heading : player.heading + Math.PI;
+      const ang = base + (ahead ? rand(-0.9, 0.9) : rand(-1.3, 1.3));
+      const dist = near ? rand(55, 80) : ahead ? rand(120, 170) + player.speed * 1.2 : rand(135, 185);
       const px = player.x + Math.sin(ang) * dist, pz = player.z + Math.cos(ang) * dist;
       const s = snapToLane(px, pz, player.x, player.z);
       if (solidAt(s.x, s.z, 2.5)) continue;
@@ -61,7 +62,7 @@ export class PoliceManager {
       u.model.group.visible = true;
       u.wp = { x: player.x, z: player.z }; u.direct = true;
       u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3);
-      u.farT = 0; u.nearMissCd = 0; u.minDist = 999;
+      u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999;
       u.lightPhase = Math.random();
       this.units.push(u);
       syncCarModel(u.model, u.body, 0.016);
@@ -116,6 +117,10 @@ export class PoliceManager {
       b.p.maxSpeed = diff.policeSpeed;
       // 遠すぎたら再配置
       if (d > 300) { this.despawn(u); continue; }
+      // 大きく引き離されたら、前方へ回り込ませる（画面外で再配置）
+      const behind = (b.x - P.x) * Math.sin(P.heading) + (b.z - P.z) * Math.cos(P.heading) < 0;
+      if (d > 130 && behind) u.behindT += dt; else u.behindT = Math.max(0, u.behindT - dt);
+      if (u.behindT > diff.leapTime) { this.despawn(u); this.spawn(P, diff, false, true); continue; }
       // 目標：プレイヤーの未来位置（先回り）
       const l = d < 26 ? 0.12 : lead * clamp(d / 60, 0.25, 1);
       const tx = P.x + P.vx * l, tz = P.z + P.vz * l;
@@ -145,7 +150,7 @@ export class PoliceManager {
       // 後ろ向きで低速 → バックで向きを変える
       if (Math.abs(diffA) > 2.2 && Math.abs(vF) < 7 && u.reverse <= 0) u.reverse = 0.9;
       // スタック検知
-      if (Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > 1.0) { u.reverse = 0.9; u.stuck = 0; } }
+      if (Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > 1.0) { u.reverse = 0.9; u.stuck = 0; this.stuckEvents = (this.stuckEvents || 0) + 1; } }
       else u.stuck = Math.max(0, u.stuck - dt);
       if (u.reverse > 0) {
         u.reverse -= dt;

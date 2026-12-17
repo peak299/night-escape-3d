@@ -84,7 +84,8 @@ export class Game {
       policeSpeed: 50 + 17 * d,
       lead: 0.35 + 1.3 * d,
       aggression: 0.25 + 0.75 * d,
-      aheadChance: 0.1 + 0.35 * d,
+      aheadChance: 0.25 + 0.35 * d,
+      leapTime: 6 - 3 * d,
       spawnInterval: 3 - 1.5 * d,
     };
   }
@@ -124,7 +125,9 @@ export class Game {
 
     // 入力
     let throttle = 0, steerIn = 0, hand = false, nitroWant = false;
-    if (playing) {
+    if (playing && this.autopilot) {
+      ({ throttle, steer: steerIn, nitro: nitroWant } = this.autoDrive(dt));
+    } else if (playing) {
       throttle = I.throttle; steerIn = I.steer; hand = I.handbrake; nitroWant = I.nitro;
     } else if (this.state === 'title') {
       throttle = 0;
@@ -196,9 +199,31 @@ export class Game {
       if (this.wreckT > 2.2) this.showGameOver();
     }
 
+    this.hitCd = Math.max(0, (this.hitCd || 0) - dt);
     this.shake = Math.max(0, this.shake - rawDt * 2.2);
     this.flash = Math.max(0, this.flash - rawDt * 3);
     this.updateEffects(dt);
+  }
+
+  // 検証用の簡易ボット：前方の交差点をランダムに選んで走る
+  autoDrive(dt) {
+    const B = this.player.body;
+    const BL = 64;
+    if (!this.apTarget || Math.hypot(this.apTarget.x - B.x, this.apTarget.z - B.z) < 9) {
+      const fx = Math.sin(B.heading), fz = Math.cos(B.heading);
+      const nx = Math.round(B.x / BL) * BL, nz = Math.round(B.z / BL) * BL;
+      const ax = Math.abs(fx) > Math.abs(fz) ? Math.sign(fx) : 0, az = ax ? 0 : Math.sign(fz);
+      const dirs = [[ax, az], [ax, az], [az, -ax], [-az, ax]];
+      const [dx, dz] = dirs[Math.floor(Math.random() * dirs.length)];
+      // 交差点の手前にいるなら、まずその交差点へ
+      const ahead = (nx - B.x) * fx + (nz - B.z) * fz;
+      this.apTarget = ahead > 9 ? { x: nx, z: nz } : { x: nx + dx * BL, z: nz + dz * BL };
+    }
+    const t = this.apTarget;
+    const da = Math.atan2(t.x - B.x, t.z - B.z) - B.heading;
+    const a = Math.atan2(Math.sin(da), Math.cos(da));
+    const d = Math.hypot(t.x - B.x, t.z - B.z);
+    return { throttle: Math.abs(a) > 0.6 && B.vF > 16 ? -0.7 : (d < 35 && B.vF > 26 ? -0.2 : 1), steer: clamp(-a * 2.5, -1, 1), nitro: Math.abs(a) < 0.1 && d > 50 && this.player.nitro > 40 };
   }
 
   allBodies() {
@@ -245,6 +270,9 @@ export class Game {
     if (kind === 'wall') dmg = Math.max(0, impact - 4.5) * 1.25;
     else if (kind === 'police') dmg = Math.max(0, impact - 2.5) * 1.5;
     else dmg = Math.max(0, impact - 3.5) * 1.1;
+    // 1 回の上限と、車同士の連続ヒットを防ぐ短い無敵時間
+    dmg = Math.min(dmg, kind === 'wall' ? 38 : 28);
+    if (kind !== 'wall') { if (this.hitCd > 0) dmg *= 0.15; else if (dmg > 3) this.hitCd = 0.45; }
     if (playing) P.health -= dmg;
     const k = clamp(impact / 25, 0, 1);
     this.shake += 0.25 + k * 1.2;
@@ -296,7 +324,7 @@ export class Game {
     const B = this.player.body;
     if (reason === 'WRECKED') {
       for (let i = 0; i < 60; i++) this.fx.sparks.emit(B.x, 0.8, B.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.4, 1.2), 0.5, 0.1, 3, rand(0.8, 1.6), 0.3, 14, 0.5);
-      for (let i = 0; i < 30; i++) this.fx.sparks.emit(B.x + rand(-1, 1), rand(0.4, 1.4), B.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.5, 1), 2.5, 4, 3, 1.2, 0.2, -1, 1, 0.8);
+      for (let i = 0; i < 14; i++) this.fx.sparks.emit(B.x + rand(-1, 1), rand(0.4, 1.4), B.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.4, 0.8), 1.6, 3, 1.4, 0.45, 0.08, -1, 1, 0.35);
     }
   }
 
@@ -371,7 +399,7 @@ export class Game {
     }
     if (this.state === 'wrecking' || (this.state === 'gameover' && this.endReason === 'WRECKED')) {
       if (Math.random() < 0.7) fx.smoke.emit(B.x + rand(-1, 1), 1, B.z + rand(-1, 1), rand(-0.5, 0.5), rand(2, 4), rand(-0.5, 0.5), rand(1.5, 3), 1, 5, 0.06, 0.06, 0.07, -0.6, 0.8, 0.6);
-      if (Math.random() < 0.6) fx.sparks.emit(B.x + rand(-0.8, 0.8), 0.9, B.z + rand(-0.8, 0.8), rand(-0.3, 0.3), rand(1.5, 3), rand(-0.3, 0.3), rand(0.3, 0.6), 1.2, 0.4, 3, 1.1, 0.2, -2, 1, 0.8);
+      if (Math.random() < 0.5) fx.sparks.emit(B.x + rand(-0.8, 0.8), 0.9, B.z + rand(-0.8, 0.8), rand(-0.3, 0.3), rand(1.5, 3), rand(-0.3, 0.3), rand(0.3, 0.6), 0.9, 0.3, 1.6, 0.5, 0.1, -2, 1, 0.45);
     }
     fx.sparks.update(dt);
     fx.smoke.update(dt);
