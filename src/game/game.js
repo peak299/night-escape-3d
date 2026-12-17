@@ -6,6 +6,7 @@ import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { resolveBuildings, collideCars } from './collision.js';
 import { PoliceManager } from './police.js';
 import { TrafficManager } from './traffic.js';
+import { Pickups } from './pickups.js';
 import { clamp, damp, rand } from '../util.js';
 
 export class Game {
@@ -35,6 +36,7 @@ export class Game {
 
     this.police = new PoliceManager(scene);
     this.traffic = new TrafficManager(scene, 16);
+    this.pickups = new Pickups(scene, 5);
     this.contact = {};
     this.shake = 0;
     this.flash = 0;
@@ -68,6 +70,7 @@ export class Game {
     this.flash = 0;
     this.police.reset();
     this.traffic.reset(p.body);
+    this.pickups.reset(p.body);
     this.fx.sparks.clear(); this.fx.smoke.clear(); this.fx.skids.clear();
     // タイトル用に後ろで待機するパトカー
     const u = this.police.spawn(p.body, this.difficulty(), true);
@@ -176,6 +179,13 @@ export class Game {
       this.traffic.update(dt, P, this.allBodies(), (c) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 8, c.nx, c.nz, 10); });
       this.carCollisions();
       this.nearMissCheck();
+      if (playing) this.pickups.update(dt, B, (kind, label) => {
+        if (kind === 'repair') P.health = Math.min(GAME.maxHealth, P.health + 30);
+        else P.nitro = Math.min(GAME.nitroMax, P.nitro + 50);
+        this.bonus += 100;
+        this.hud.popup(label, kind === 'repair' ? 'repair' : 'near');
+        [880, 1100, 1320].forEach((f, i) => this.audio.blip(f, 0.12, 0.07, 'triangle', i * 0.06));
+      });
     }
 
     if (playing) {

@@ -128,6 +128,8 @@ export class HUD {
     // 一般車
     c.fillStyle = 'rgba(200,200,220,0.6)';
     for (const t of g.traffic.cars) if (t.active) { c.fillRect(t.body.x - 2, t.body.z - 2, 4, 4); }
+    // アイテム
+    for (const it of g.pickups.items) if (it.active) { c.fillStyle = it.kind === 'repair' ? '#4dff8a' : '#3ff0ff'; c.fillRect(it.x - 4, it.z - 4, 8, 8); }
     // 警察
     const blink = Math.floor(performance.now() / 160) % 2;
     for (const u of g.police.units) {
