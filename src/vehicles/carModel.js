@@ -241,6 +241,14 @@ export function createCarModel(opt = {}) {
   const roof = new THREE.Mesh(G.roof, role === 'police' ? paint : paint);
   chassis.add(roof);
 
+  // 接地影（ぼかした黒い楕円）
+  if (!shared.blob) shared.blob = new THREE.MeshBasicMaterial({ map: radialTexture(), color: 0x000000, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(o.width + 1.4, o.len + 1.6), shared.blob);
+  blob.rotation.x = -Math.PI / 2;
+  blob.position.y = 0.035;
+  blob.renderOrder = 1;
+  group.add(blob);
+
   // 下回りの黒いスカート
   const skirt = new THREE.Mesh(new THREE.BoxGeometry(o.width * 0.92, 0.16, o.len * 0.92), M.trim);
   skirt.position.y = 0.3;
@@ -299,6 +307,25 @@ export function createCarModel(opt = {}) {
   let lightbar = null;
   let underglow = null;
   if (role === 'player') {
+    // ヘッドライトのビーム
+    if (!shared.beam) {
+      shared.beam = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        uniforms: { uColor: { value: new THREE.Color(0.55, 0.5, 0.42) } },
+        vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; void main(){ vT = 0.5 - position.y / 18.0; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+        fragmentShader: 'uniform vec3 uColor; varying float vT; varying vec3 vN; varying vec3 vV; void main(){ float edge = pow(abs(dot(vN, vV)), 1.5); float a = pow(1.0 - clamp(vT,0.0,1.0), 2.2) * edge * 0.22; gl_FragColor = vec4(uColor * a, 1.0); }',
+      });
+    }
+    const beamGeo = new THREE.ConeGeometry(3.2, 18, 20, 1, true);
+    beamGeo.translate(0, -9, 0);
+    beamGeo.rotateX(-Math.PI / 2);
+    for (const sx of [-1, 1]) {
+      const beam = new THREE.Mesh(beamGeo, shared.beam);
+      beam.position.set(sx * (o.width / 2 - 0.36), o.noseH - 0.04, L - 0.05);
+      beam.rotation.x = 0.06;
+      beam.renderOrder = 7;
+      chassis.add(beam);
+    }
     // スポイラー
     const wing = new THREE.Mesh(new THREE.BoxGeometry(o.width * 0.92, 0.05, 0.34), M.trim);
     wing.position.set(0, o.deckH + 0.3, -L + 0.32);
@@ -321,7 +348,7 @@ export function createCarModel(opt = {}) {
     base.position.set(0, o.roofH + 0.12, (o.roofFront + o.roofRear) / 2 - 0.05);
     chassis.add(base);
     const red = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.05, 0.05) });
-    const blue = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.2, 3) });
+    const blue = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.02, 0.12, 2.6) });
     const lg = new THREE.BoxGeometry(0.55, 0.13, 0.28);
     const lr = new THREE.Mesh(lg, red); lr.position.set(-0.32, o.roofH + 0.22, base.position.z);
     const lb = new THREE.Mesh(lg, blue); lb.position.set(0.32, o.roofH + 0.22, base.position.z);

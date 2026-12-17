@@ -153,6 +153,8 @@ requestAnimationFrame(frame);
 window.__NE = {
   ready: true,
   game,
+  chase,
+  camera,
   glInfo() {
     const gl = renderer.getContext();
     const ext = gl.getExtension('WEBGL_debug_renderer_info');

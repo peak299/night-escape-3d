@@ -175,8 +175,8 @@ export class PoliceManager {
       const strobe = Math.sin(this.time * 38) > -0.2 ? 1 : 0.15;
       const redOn = ph < 0.5 ? strobe : 0.06;
       const blueOn = ph >= 0.5 ? strobe : 0.06;
-      u.model.lightbar.red.color.setRGB(5 * redOn, 0.1 * redOn, 0.1 * redOn);
-      u.model.lightbar.blue.color.setRGB(0.1 * blueOn, 0.4 * blueOn, 6 * blueOn);
+      u.model.lightbar.red.color.setRGB(4 * redOn, 0.02 * redOn, 0.03 * redOn);
+      u.model.lightbar.blue.color.setRGB(0.02 * blueOn, 0.15 * blueOn, 3.2 * blueOn);
       u.redOn = redOn; u.blueOn = blueOn;
       sorted.push(u);
     }
