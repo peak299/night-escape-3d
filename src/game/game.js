@@ -1,0 +1,384 @@
+// ゲーム本体：プレイヤー、警察、交通、スコア、ダメージ、演出のまとめ役
+import * as THREE from 'three';
+import { GAME, PLAYER_PARAMS, LANES } from '../config.js';
+import { CarBody } from '../vehicles/carBody.js';
+import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
+import { resolveBuildings, collideCars } from './collision.js';
+import { PoliceManager } from './police.js';
+import { TrafficManager } from './traffic.js';
+import { clamp, damp, rand } from '../util.js';
+
+export class Game {
+  constructor({ scene, audio, hud, input, fx }) {
+    this.scene = scene;
+    this.audio = audio;
+    this.hud = hud;
+    this.input = input;
+    this.fx = fx;
+    this.state = 'title';
+    this.best = Number(localStorage.getItem('ne3d-best') || 0);
+
+    const body = new CarBody({ ...PLAYER_PARAMS });
+    const model = createCarModel({ type: 'coupe', role: 'player', color: 0xff1f4b });
+    scene.add(model.group);
+    // ヘッドライト（SpotLight）
+    const heads = [];
+    for (const sx of [-0.62, 0.62]) {
+      const s = new THREE.SpotLight(0xfff1dc, 220, 90, 0.42, 0.55, 1.4);
+      s.position.set(sx, 0.75, 2.1);
+      s.target.position.set(sx * 1.5, 0, 24);
+      s.castShadow = false;
+      model.group.add(s, s.target);
+      heads.push(s);
+    }
+    this.player = { body, model, heads, health: GAME.maxHealth, nitro: GAME.nitroMax * 0.6, nitroOn: false, contact: {} };
+
+    this.police = new PoliceManager(scene);
+    this.traffic = new TrafficManager(scene, 16);
+    this.contact = {};
+    this.shake = 0;
+    this.flash = 0;
+    this.timeScale = 1;
+    this.reset();
+  }
+
+  reset() {
+    const p = this.player;
+    p.body.reset(-LANES[0], 0, 0);
+    p.health = GAME.maxHealth;
+    p.nitro = GAME.nitroMax * 0.6;
+    p.nitroOn = false;
+    p.steer = 0;
+    this.time = 0;
+    this.distance = 0;
+    this.bonus = 0;
+    this.score = 0;
+    this.nearMisses = 0;
+    this.combo = 0;
+    this.lastNearMiss = -99;
+    this.heat = 1;
+    this.maxHeat = 1;
+    this.bustT = 0;
+    this.driftT = 0;
+    this.driftPts = 0;
+    this.wreckT = 0;
+    this.endReason = '';
+    this.timeScale = 1;
+    this.shake = 0;
+    this.flash = 0;
+    this.police.reset();
+    this.traffic.reset(p.body);
+    this.fx.sparks.clear(); this.fx.smoke.clear(); this.fx.skids.clear();
+    // タイトル用に後ろで待機するパトカー
+    const u = this.police.spawn(p.body, this.difficulty(), true);
+    if (u) { u.body.reset(-LANES[1], -16, 0.25); }
+    syncCarModel(p.model, p.body, 0.016);
+  }
+
+  difficulty() {
+    const t = this.time;
+    const d = clamp(t / 210, 0, 1);
+    return {
+      d,
+      policeCount: Math.min(10, 2 + Math.floor(t / 18)),
+      policeSpeed: 50 + 17 * d,
+      lead: 0.35 + 1.3 * d,
+      aggression: 0.25 + 0.75 * d,
+      aheadChance: 0.1 + 0.35 * d,
+      spawnInterval: 3 - 1.5 * d,
+    };
+  }
+
+  start() {
+    if (this.state === 'gameover') this.reset();
+    this.state = 'playing';
+    this.hud.showPlaying();
+    this.audio.init();
+    this.audio.setMusicIntensity(1, true);
+    this.hud.popup('ESCAPE!', 'big');
+    this.audio.alarm();
+  }
+
+  restart() {
+    this.reset();
+    this.start();
+  }
+
+  togglePause() {
+    if (this.state === 'playing') { this.state = 'paused'; this.hud.showPause(true); }
+    else if (this.state === 'paused') { this.state = 'playing'; this.hud.showPause(false); }
+  }
+
+  // ---- 毎フレーム ----
+  update(rawDt) {
+    const dt = rawDt * this.timeScale;
+    const P = this.player;
+    const B = P.body;
+    const I = this.input;
+    const playing = this.state === 'playing';
+    const wrecking = this.state === 'wrecking';
+    if (this.state === 'paused') return;
+
+    if (playing || wrecking) this.time += playing ? dt : 0;
+    const diff = this.difficulty();
+
+    // 入力
+    let throttle = 0, steerIn = 0, hand = false, nitroWant = false;
+    if (playing) {
+      throttle = I.throttle; steerIn = I.steer; hand = I.handbrake; nitroWant = I.nitro;
+    } else if (this.state === 'title') {
+      throttle = 0;
+    }
+    P.steer = damp(P.steer, steerIn, steerIn === 0 ? 10 : 7, dt);
+    // ニトロ
+    const wasOn = P.nitroOn;
+    P.nitroOn = nitroWant && P.nitro > (wasOn ? 0 : 8) && throttle >= 0;
+    if (P.nitroOn) { P.nitro = Math.max(0, P.nitro - GAME.nitroUse * dt); throttle = 1; }
+    else if (playing) P.nitro = Math.min(GAME.nitroMax, P.nitro + GAME.nitroRegen * dt);
+    if (P.nitroOn && !wasOn) { this.audio.nitroBurst(); this.shake += 0.3; }
+
+    // 物理（サブステップ）
+    const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const h = dt / steps;
+    let maxImpact = 0;
+    for (let s = 0; s < steps; s++) {
+      if (this.state !== 'title') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn });
+      resolveBuildings(B, P.contact);
+      if (P.contact.impact > maxImpact) { maxImpact = P.contact.impact; Object.assign(this.contact, P.contact); }
+    }
+    if (maxImpact > 3) this.onPlayerHit(maxImpact, this.contact, 'wall');
+    else if (P.contact.hit && B.speed > 8 && this.contact.scrape > 6) {
+      // 壁に擦りながら走る火花
+      this.emitSparks(this.contact.x, 0.5, this.contact.z, 2, this.contact.nx, this.contact.nz, 8);
+      P.health -= 2.5 * dt;
+    }
+
+    if (this.state !== 'title') {
+      this.police.update(dt, P, diff, (c, kind) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 10, c.nx, c.nz, 12); });
+      this.traffic.update(dt, P, this.allBodies(), (c) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 8, c.nx, c.nz, 10); });
+      this.carCollisions();
+      this.nearMissCheck();
+    }
+
+    if (playing) {
+      // スコア
+      this.distance += Math.max(0, B.vF) * dt;
+      // ドリフト
+      if (B.slip > 5.5 && B.speed > 18 && !P.contact.hit) { this.driftT += dt; this.driftPts += B.speed * dt * 4; }
+      else if (this.driftT > 0) {
+        if (this.driftT > 1.0) {
+          const pts = Math.round(this.driftPts / 10) * 10;
+          this.bonus += pts;
+          this.hud.popup(`DRIFT +${pts}`, 'drift');
+        }
+        this.driftT = 0; this.driftPts = 0;
+      }
+      this.score = Math.floor(this.distance) + this.bonus;
+      // 手配レベル
+      const t = this.time;
+      const heat = 1 + (t > 30) + (t > 70) + (t > 120) + (t > 180);
+      if (heat > this.heat) {
+        this.heat = heat; this.maxHeat = Math.max(this.maxHeat, heat);
+        this.hud.popup(`HEAT LEVEL ${heat}`, 'heat');
+        this.audio.alarm();
+        this.audio.setMusicIntensity(heat, true);
+      }
+      // 逮捕判定
+      const near = this.police.nearest(B.x, B.z);
+      if (B.speed < 3 && near.dist < 8.5) this.bustT += dt;
+      else this.bustT = Math.max(0, this.bustT - dt * 1.5);
+      if (this.bustT > GAME.bustTime) this.endGame('BUSTED');
+      if (P.health <= 0) { P.health = 0; this.endGame('WRECKED'); }
+    }
+    if (wrecking) {
+      this.wreckT += rawDt;
+      this.timeScale = damp(this.timeScale, 0.25, 3, rawDt);
+      if (this.wreckT > 2.2) this.showGameOver();
+    }
+
+    this.shake = Math.max(0, this.shake - rawDt * 2.2);
+    this.flash = Math.max(0, this.flash - rawDt * 3);
+    this.updateEffects(dt);
+  }
+
+  allBodies() {
+    const arr = [this.player.body];
+    for (const u of this.police.units) arr.push(u.body);
+    for (const c of this.traffic.cars) if (c.active) arr.push(c.body);
+    return arr;
+  }
+
+  carCollisions() {
+    const P = this.player;
+    const tmp = {};
+    const police = this.police.units;
+    const traffic = this.traffic.cars.filter((c) => c.active);
+    for (const u of police) {
+      const imp = collideCars(P.body, u.body, tmp);
+      if (imp > 0) { u.hitPlayer = true; if (imp > 2) this.onPlayerHit(imp, tmp, 'police'); }
+    }
+    for (const c of traffic) {
+      const imp = collideCars(P.body, c.body, tmp);
+      if (imp > 0) {
+        c.hitPlayer = true;
+        if (imp > 6) c.wrecked = 4;
+        if (imp > 2.5) this.onPlayerHit(imp, tmp, 'traffic');
+      }
+    }
+    for (let i = 0; i < police.length; i++) {
+      for (let j = i + 1; j < police.length; j++) collideCars(police[i].body, police[j].body, null);
+      for (const c of traffic) {
+        const imp = collideCars(police[i].body, c.body, tmp);
+        if (imp > 6) { c.wrecked = 4; this.emitSparks(tmp.x, 0.6, tmp.z, 10, tmp.nx, tmp.nz, 10); }
+      }
+    }
+    for (let i = 0; i < traffic.length; i++) for (let j = i + 1; j < traffic.length; j++) {
+      const imp = collideCars(traffic[i].body, traffic[j].body, tmp);
+      if (imp > 5) { traffic[i].wrecked = 4; traffic[j].wrecked = 4; }
+    }
+  }
+
+  onPlayerHit(impact, c, kind) {
+    const P = this.player;
+    const playing = this.state === 'playing';
+    let dmg = 0;
+    if (kind === 'wall') dmg = Math.max(0, impact - 4.5) * 1.25;
+    else if (kind === 'police') dmg = Math.max(0, impact - 2.5) * 1.5;
+    else dmg = Math.max(0, impact - 3.5) * 1.1;
+    if (playing) P.health -= dmg;
+    const k = clamp(impact / 25, 0, 1);
+    this.shake += 0.25 + k * 1.2;
+    if (dmg > 2) this.flash = Math.min(1, this.flash + 0.25 + k * 0.6);
+    this.audio.crash(k);
+    this.emitSparks(c.x, 0.6, c.z, 10 + Math.floor(k * 40), c.nx, c.nz, 6 + impact * 0.6);
+    if (playing && dmg > 6) this.hud.damageFlash();
+  }
+
+  nearMissCheck() {
+    const P = this.player.body;
+    const check = (o, kind) => {
+      const d = Math.hypot(o.body.x - P.x, o.body.z - P.z);
+      if (d < 9) {
+        if (!o.tracking) { o.tracking = true; o.minDist = d; o.hitPlayer = false; o.relMax = 0; }
+        o.minDist = Math.min(o.minDist, d);
+        o.relMax = Math.max(o.relMax, Math.hypot(P.vx - o.body.vx, P.vz - o.body.vz));
+      } else if (o.tracking) {
+        o.tracking = false;
+        if (!o.hitPlayer && o.minDist < 4.3 && P.speed > 20 && o.relMax > 12 && this.state === 'playing') this.nearMiss(kind);
+      }
+    };
+    for (const u of this.police.units) check(u, 'police');
+    for (const c of this.traffic.cars) if (c.active) check(c, 'traffic');
+  }
+
+  nearMiss(kind) {
+    const now = this.time;
+    this.combo = now - this.lastNearMiss < 4 ? Math.min(5, this.combo + 1) : 1;
+    this.lastNearMiss = now;
+    const pts = GAME.nearMissBonus * this.combo * (kind === 'police' ? 1.5 : 1);
+    this.bonus += pts;
+    this.nearMisses++;
+    this.player.nitro = Math.min(GAME.nitroMax, this.player.nitro + GAME.nearMissNitro);
+    this.hud.popup(`NEAR MISS +${pts}${this.combo > 1 ? `  x${this.combo}` : ''}`, 'near');
+    this.audio.whoosh();
+  }
+
+  endGame(reason) {
+    if (this.state !== 'playing') return;
+    this.state = 'wrecking';
+    this.endReason = reason;
+    this.wreckT = 0;
+    this.player.nitroOn = false;
+    this.shake += 1.2;
+    this.flash = 1;
+    this.audio.crash(1);
+    this.audio.gameOverSting();
+    const B = this.player.body;
+    if (reason === 'WRECKED') {
+      for (let i = 0; i < 60; i++) this.fx.sparks.emit(B.x, 0.8, B.z, rand(-9, 9), rand(2, 12), rand(-9, 9), rand(0.4, 1.2), 0.5, 0.1, 3, rand(0.8, 1.6), 0.3, 14, 0.5);
+      for (let i = 0; i < 30; i++) this.fx.sparks.emit(B.x + rand(-1, 1), rand(0.4, 1.4), B.z + rand(-1, 1), rand(-2, 2), rand(1, 4), rand(-2, 2), rand(0.5, 1), 2.5, 4, 3, 1.2, 0.2, -1, 1, 0.8);
+    }
+  }
+
+  showGameOver() {
+    this.state = 'gameover';
+    this.timeScale = 1;
+    const isBest = this.score > this.best;
+    if (isBest) { this.best = this.score; localStorage.setItem('ne3d-best', String(this.best)); }
+    this.hud.showGameOver({
+      reason: this.endReason, score: this.score, distance: Math.floor(this.distance), nearMisses: this.nearMisses,
+      heat: this.maxHeat, time: this.time, best: this.best, isBest,
+    });
+    this.audio.setMusicIntensity(0, false);
+  }
+
+  emitSparks(x, y, z, n, nx = 0, nz = 0, speed = 8) {
+    const S = this.fx.sparks;
+    for (let i = 0; i < n; i++) {
+      S.emit(x, y + rand(-0.2, 0.3), z,
+        nx * speed * rand(0.2, 1) + rand(-1, 1) * speed * 0.6, rand(1, 6), nz * speed * rand(0.2, 1) + rand(-1, 1) * speed * 0.6,
+        rand(0.25, 0.7), rand(0.12, 0.22), 0.04, 4, rand(1.6, 2.6), 0.5, 14, 0.6, 1);
+    }
+  }
+
+  updateEffects(dt) {
+    const P = this.player;
+    const B = P.body;
+    const fx = this.fx;
+    const h = B.heading;
+    const fX = Math.sin(h), fZ = Math.cos(h), lX = Math.cos(h), lZ = -Math.sin(h);
+    const toWorld = (v) => [B.x + lX * v.x + fX * v.z, v.y, B.z + lZ * v.x + fZ * v.z];
+    const active = this.state !== 'title';
+    // 排気
+    if (active && Math.random() < 0.5 + B.throttle * 0.4) {
+      for (const e of P.model.exhausts) {
+        const [x, y, z] = toWorld(e);
+        fx.smoke.emit(x, y, z, -fX * 2 + rand(-0.4, 0.4), rand(0.3, 0.9), -fZ * 2 + rand(-0.4, 0.4), rand(0.5, 0.9), 0.25, 1.1, 0.5, 0.5, 0.55, -0.3, 1.2, 0.18);
+      }
+    }
+    // ニトロ炎
+    if (P.nitroOn) {
+      for (const e of P.model.exhausts) {
+        const [x, y, z] = toWorld(e);
+        for (let k = 0; k < 4; k++) {
+          fx.sparks.emit(x, y, z, B.vx - fX * rand(8, 16) + rand(-0.6, 0.6), rand(-0.3, 0.5), B.vz - fZ * rand(8, 16) + rand(-0.6, 0.6),
+            rand(0.08, 0.18), rand(0.45, 0.7), 0.1, 0.4, 1.2, 4, 0, 4, 0.9);
+        }
+      }
+    }
+    // タイヤスモークとスキッドマーク
+    const slip = active ? B.slip : 0;
+    const skidI = clamp((slip - 4) / 6, 0, 1);
+    P.model.rearWheels.forEach((w, i) => {
+      const [x, , z] = toWorld(w);
+      fx.skids.add('p' + i, x, z, fX, fZ, skidI > 0.05 && B.speed > 3 ? skidI : 0);
+      if (skidI > 0.15 && Math.random() < skidI) {
+        fx.smoke.emit(x, 0.3, z, rand(-1, 1) + B.vx * 0.2, rand(0.5, 1.5), rand(-1, 1) + B.vz * 0.2, rand(0.9, 1.8), 0.8, 4.2, 0.62, 0.6, 0.66, -0.4, 1.4, 0.35 * skidI);
+      }
+    });
+    // 警察と一般車のスキッド
+    for (const u of this.police.units) {
+      const b = u.body;
+      const si = clamp((b.slip - 5) / 6, 0, 1);
+      fx.skids.add('u' + this.police.pool.indexOf(u), b.x - Math.sin(b.heading) * 1.4, b.z - Math.cos(b.heading) * 1.4, 0, 0, si > 0.1 && b.speed > 4 ? si : 0, 0.5);
+    }
+    // 損傷の煙・炎
+    if (active && P.health < 45) {
+      const k = 1 - P.health / 45;
+      const [x, y, z] = toWorld({ x: 0, y: 0.9, z: 1.6 });
+      if (Math.random() < 0.3 + k * 0.6) fx.smoke.emit(x, y, z, rand(-0.5, 0.5) - B.vx * 0.1, rand(1.5, 3), rand(-0.5, 0.5) - B.vz * 0.1, rand(1, 2), 0.6, 3, 0.08, 0.08, 0.09, -0.5, 1, 0.55 * (0.4 + k));
+      if (P.health < 20 && Math.random() < 0.5) fx.sparks.emit(x, y, z, rand(-0.5, 0.5), rand(1, 2.5), rand(-0.5, 0.5), rand(0.2, 0.5), 0.6, 0.2, 3, 1, 0.15, -2, 1, 0.8);
+    }
+    if (this.state === 'wrecking' || (this.state === 'gameover' && this.endReason === 'WRECKED')) {
+      if (Math.random() < 0.7) fx.smoke.emit(B.x + rand(-1, 1), 1, B.z + rand(-1, 1), rand(-0.5, 0.5), rand(2, 4), rand(-0.5, 0.5), rand(1.5, 3), 1, 5, 0.06, 0.06, 0.07, -0.6, 0.8, 0.6);
+      if (Math.random() < 0.6) fx.sparks.emit(B.x + rand(-0.8, 0.8), 0.9, B.z + rand(-0.8, 0.8), rand(-0.3, 0.3), rand(1.5, 3), rand(-0.3, 0.3), rand(0.3, 0.6), 1.2, 0.4, 3, 1.1, 0.2, -2, 1, 0.8);
+    }
+    fx.sparks.update(dt);
+    fx.smoke.update(dt);
+
+    // 見た目の同期
+    syncCarModel(P.model, B, dt);
+    P.model.underglow.material.color.setRGB(P.nitroOn ? 0.4 : 0.1, P.nitroOn ? 0.6 : 0.9, P.nitroOn ? 2.4 : 1.6);
+    this.traffic.sync(dt);
+  }
+}

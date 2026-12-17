@@ -1,0 +1,172 @@
+// エントリーポイント：レンダラー・ワールド・ゲームループの組み立て
+import * as THREE from 'three';
+import { City } from './world/city.js';
+import { createSky, createEnvironment, createLights, FOG_COLOR } from './world/atmosphere.js';
+import { WetReflection } from './world/reflection.js';
+import { createPost } from './fx/post.js';
+import { ParticleSystem, SkidMarks } from './fx/particles.js';
+import { AudioEngine } from './audio/audio.js';
+import { HUD } from './ui/hud.js';
+import { Input } from './input.js';
+import { ChaseCamera } from './camera.js';
+import { Game } from './game/game.js';
+import { damp } from './util.js';
+
+const params = new URLSearchParams(location.search);
+const TEST = params.has('test');
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+const basePR = TEST ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.5);
+let pixelRatio = basePR;
+renderer.setPixelRatio(pixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0062);
+scene.background = FOG_COLOR.clone();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 2200);
+camera.position.set(0, 4, -10);
+
+scene.environment = createEnvironment(renderer);
+scene.environmentIntensity = 0.55;
+const lights = createLights(scene);
+const sky = createSky();
+scene.add(sky);
+const reflection = new WetReflection(renderer);
+const city = new City(scene, reflection);
+
+const fx = {
+  sparks: new ParticleSystem(scene, 3000, true),
+  smoke: new ParticleSystem(scene, 2000, false),
+  skids: new SkidMarks(scene, 1800),
+};
+const audio = new AudioEngine();
+const hud = new HUD();
+const input = new Input();
+input.bindTouch(document);
+const chase = new ChaseCamera(camera);
+const game = new Game({ scene, audio, hud, input, fx });
+
+const size = new THREE.Vector2();
+const post = createPost(renderer, scene, camera, innerWidth * pixelRatio, innerHeight * pixelRatio);
+function resize() {
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  post.composer.setPixelRatio(pixelRatio);
+  post.setSize(innerWidth, innerHeight);
+  renderer.getDrawingBufferSize(size);
+  reflection.setSize(size.x, size.y);
+  const s = size.y * 0.9;
+  fx.sparks.uniforms.uScale.value = s;
+  fx.smoke.uniforms.uScale.value = s;
+}
+addEventListener('resize', resize);
+resize();
+
+hud.showTitle(game.best);
+hud.setMuted(audio.muted);
+city.update(0, 0, 0);
+
+// 画面のボタン
+document.getElementById('start-btn').addEventListener('click', () => game.start());
+document.getElementById('retry-btn').addEventListener('click', () => game.restart());
+document.getElementById('mute').addEventListener('click', () => { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); });
+
+// 解像度の自動調整（重い環境で fps を保つ）
+let fpsAcc = 0, fpsFrames = 0, fps = 60, lowTimer = 0;
+function autoQuality(dt) {
+  fpsAcc += dt; fpsFrames++;
+  if (fpsAcc >= 1) {
+    fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0;
+    if (TEST) return;
+    if (fps < 42 && pixelRatio > 0.6) { lowTimer++; if (lowTimer >= 2) { pixelRatio = Math.max(0.6, pixelRatio - 0.15); resize(); lowTimer = 0; } }
+    else if (fps > 58 && pixelRatio < basePR) { pixelRatio = Math.min(basePR, pixelRatio + 0.05); resize(); lowTimer = 0; }
+    else lowTimer = 0;
+  }
+}
+
+let last = performance.now();
+let elapsed = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const rawDt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  elapsed += rawDt;
+  autoQuality(rawDt);
+
+  // キー操作
+  if (input.hit('Enter') || input.hit('TouchStart')) {
+    if (game.state === 'title' || game.state === 'gameover') game.start();
+  }
+  if (input.hit('KeyR') && game.state !== 'title') game.restart();
+  if (input.hit('KeyM')) { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); }
+  if (input.hit('KeyP') || input.hit('Escape')) game.togglePause();
+  input.endFrame();
+
+  game.update(rawDt);
+  const B = game.player.body;
+  if (game.state === 'title') chase.updateTitle(rawDt, B);
+  else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake });
+
+  city.update(B.x, B.z, rawDt);
+  lights.follow(B.x, B.z);
+  sky.userData.update(camera, elapsed);
+  game.police.sync(rawDt, camera.position);
+
+  // 音
+  const playing = game.state === 'playing';
+  const near = game.police.nearest(camera.position.x, camera.position.z);
+  let pan = 0;
+  if (near.unit) {
+    const dx = near.unit.body.x - camera.position.x, dz = near.unit.body.z - camera.position.z;
+    const yaw = chase.yaw;
+    pan = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, near.dist) * -1;
+  }
+  audio.updateEngine(B.speed, Math.max(0, B.throttle), game.player.nitroOn, game.state !== 'title');
+  audio.updateSkid(playing || game.state === 'wrecking' ? Math.max(0, (B.slip - 4.5) / 6) * Math.min(1, B.speed / 10) : 0);
+  audio.updateSiren(near.dist, pan, game.heat, game.state !== 'title');
+  audio.updateNitro(game.player.nitroOn);
+
+  // ポストエフェクトのパラメータ
+  const u = post.final.uniforms;
+  u.uTime.value = elapsed;
+  u.uRadial.value = damp(u.uRadial.value, game.player.nitroOn ? 1 : Math.max(0, (B.speed - 50) / 60), 4, rawDt);
+  u.uFlash.value = game.flash * 0.6;
+  u.uDamage.value = playing ? Math.max(0, 1 - game.player.health / 35) : 0;
+  post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
+
+  if (game.state === 'playing' || game.state === 'wrecking') hud.update(game);
+
+  reflection.render(scene, camera);
+  post.render();
+}
+requestAnimationFrame(frame);
+
+// 自動検証用のフック
+window.__NE = {
+  ready: true,
+  game,
+  glInfo() {
+    const gl = renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return { webgl2: renderer.capabilities.isWebGL2, renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'n/a', error: gl.getError() };
+  },
+  debugState() {
+    const B = game.player.body;
+    return {
+      state: game.state, fps: Math.round(fps), speedKmh: Math.round(B.speed * 3.6), score: game.score, distance: Math.round(game.distance),
+      health: Math.round(game.player.health), nitro: Math.round(game.player.nitro), police: game.police.units.length, heat: game.heat,
+      drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pos: [Math.round(B.x), Math.round(B.z)],
+      nearestCop: Math.round(game.police.nearest(B.x, B.z).dist), glError: renderer.getContext().getError(),
+    };
+  },
+  debugSkip(sec) { game.time += sec; },
+  debugKill() { game.player.health = 0; },
+};
