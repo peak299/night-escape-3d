@@ -225,6 +225,11 @@
   - 手配レベル 3：新 72〜85 秒で 3 回とも大破、旧 71〜105 秒で 2 回大破・1 回生存。
   - ばらつきが大きく、ほぼ同じくらい。警察が近くにいる時間が少しだけ長いが、前回の記録（21〜50%）の範囲内。
 
+### 公開の確認
+- main に push → Actions「Build & Deploy」成功 → 公開 URL が新しいビルド（同じファイル名のバンドル）を返すことを確認。
+- `BASE_URL=https://peak299.github.io/night-escape-3d/ npm run verify`：エラー 0、R でリスタートまで成功。
+- 同じ URL で `node scripts/drift-bot.mjs`：3 場面ともローカルと同じ数値（a. 最大すべり角 30.6 度・3 秒で 125 度向きが変わる、b・c. 最大 13.2 度で立て直し）。
+
 ### ドリフトを好みで変えたいとき（`src/vehicles/carBody.js` の `HANDLING` の下の方）
 - もっと深く横を向きたい → `driftMaxSlipDeg`（30）を上げる。スピン防止の `driftHardMaxSlipDeg`（35）も一緒に上げる
 - ドリフト中にもっと小さく回りたい → `driftGripLimit`（36）を上げる（40 前後）
