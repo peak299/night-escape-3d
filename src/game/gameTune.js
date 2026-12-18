@@ -9,6 +9,8 @@ export const GAME_TUNE = {
 
 export const GAME_TUNE_UI = [
   { key: 'chase', label: '追手の強さ', min: 0.5, max: 1.5, step: 0.05, hint: '1 が標準。大きいほど警察が速く・多く・しつこい' },
+  { key: 'slowOn', label: 'スローモーション', toggle: true, hint: '危機一髪・長いドリフト・パトカーを振り切ったとき' },
+  { key: 'slowScale', label: 'スローの強さ（時間の速さ）', min: 0.3, max: 0.6, step: 0.05, hint: '小さいほどゆっくり。0.4 なら 0.4 倍の速さ' },
 ];
 
 const KEY = 'ne3d-game-tune';

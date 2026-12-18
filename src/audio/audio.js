@@ -20,7 +20,9 @@ export class AudioEngine {
     this.master.gain.value = this.muted ? 0 : 0.8;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
-    this.master.connect(comp).connect(ctx.destination);
+    // スローモーションの間だけ音をこもらせるフィルター（ふだんは素通し）
+    this.slowLp = ctx.createBiquadFilter(); this.slowLp.type = 'lowpass'; this.slowLp.frequency.value = 20000; this.slowLp.Q.value = 0.5;
+    this.master.connect(this.slowLp).connect(comp).connect(ctx.destination);
     this.sfx = ctx.createGain(); this.sfx.gain.value = 0.9; this.sfx.connect(this.master);
     this.music = ctx.createGain(); this.music.gain.value = 0.0; this.music.connect(this.master);
 
@@ -273,6 +275,13 @@ export class AudioEngine {
     this.blip(660, 0.12, 0.08, 'square', 0);
     this.blip(880, 0.12, 0.08, 'square', 0.14);
     this.blip(1320, 0.2, 0.07, 'square', 0.28);
+  }
+
+  // スローモーションの強さ k（0〜1）：音を少しこもらせる
+  setSlow(k) {
+    if (!this.ctx || this.slowK === k) return;
+    this.slowK = k;
+    this.slowLp.frequency.setTargetAtTime(20000 * Math.pow(0.06, k), this.ctx.currentTime, 0.05);
   }
 
   escapeJingle() { // 逃げ切り

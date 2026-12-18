@@ -64,7 +64,7 @@ const run = await page.evaluate(() => {
   const pct = (x) => +((100 * x) / n).toFixed(1);
   const roles = {}; for (const [k, v] of Object.entries(st.roles)) roles[k] = +(v / n).toFixed(2);
   return { end: g.state === 'playing' ? 'playing' : g.endReason, gameTime: Math.round(g.time), heat: g.heat, hp: Math.round(g.player.health), avgUnitsByRole: roles, events: st.ev, sideRams: st.sideRams, rearRams: st.rearRams,
-    blockingPct: pct(st.blocking), bustMax: +st.bustMax.toFixed(2), bustWhy: st.bustWhy, evadeMax: +st.evadeMax.toFixed(2), unseenPct: pct(st.unseen), heliPct: pct(st.heli), cop15Pct: pct(st.cop15), popups: st.popups };
+    blockingPct: pct(st.blocking), bustMax: +st.bustMax.toFixed(2), bustWhy: st.bustWhy, evadeMax: +st.evadeMax.toFixed(2), unseenPct: pct(st.unseen), heliPct: pct(st.heli), cop15Pct: pct(st.cop15), slowmo: g.slowmo.log, closeCalls: g.closeCalls, popups: st.popups };
 });
 console.log('RUN ' + JSON.stringify(run));
 

@@ -148,7 +148,8 @@ export class ArcadeBody {
     // ── ハンドル入力（なめらかに追従。戻すときは速め） ──
     const raw = clamp(input.steer || 0, -1, 1);
     const returning = Math.abs(raw) < Math.abs(this.steerIn) || raw * this.steerIn < 0;
-    const rate = (returning ? T.steerReturnRate : T.steerRate) * dt;
+    // steerDt：ハンドルの追従に使う時間。スローモーション中もキー操作が遅れないよう、ゲームから実時間を渡す（無ければ dt）
+    const rate = (returning ? T.steerReturnRate : T.steerRate) * (input.steerDt || dt);
     this.steerIn += clamp(raw - this.steerIn, -rate, rate);
     const steer = this.steerIn;
     const aSteer = Math.abs(steer);

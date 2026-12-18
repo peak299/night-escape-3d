@@ -14,7 +14,12 @@ import { PoliceManager } from './police.js';
 import { TrafficManager } from './traffic.js';
 import { Pickups } from './pickups.js';
 import { Helicopter } from '../fx/helicopter.js';
+import { SlowMo } from './slowmo.js';
+import { getMap } from '../world/map.js';
 import { clamp, damp, rand } from '../util.js';
+
+// 危機一髪の判定に使う、車体の外周の点（左右 × 前・中・後ろ。halfW・halfL を掛ける）
+const CC_POINTS = [[1, 1], [-1, 1], [1, 0], [-1, 0], [1, -0.8], [-1, -0.8]];
 
 export class Game {
   constructor({ scene, audio, hud, input, fx }) {
@@ -51,6 +56,7 @@ export class Game {
     this.flash = 0;
     this.timeScale = 1;
     this.gtune = loadGameTune(); // 追手の強さ・スロー（調整パネルの下の段）
+    this.slowmo = new SlowMo(this.gtune);
     this.reset();
   }
 
@@ -79,6 +85,10 @@ export class Game {
     this.wreckT = 0;
     this.endReason = '';
     this.escapeBonus = 0;
+    this.lastHitT = -99;
+    this.closeCall = { on: false, t: 0, min: 9, dirty: false };
+    this.closeCalls = 0;
+    if (this.slowmo) this.slowmo.reset();
     p.slow = 0; // ぶつかった直後に少し遅くなる量（0〜）
     this.timeScale = 1;
     this.shake = 0;
@@ -113,8 +123,8 @@ export class Game {
       spawnInterval: (3 - 1.5 * d) / c,
       // 逃げ切り：警察から evadeDist m 以上離れ、どの警察からも見えない時間が evadeTime 秒続く
       evadeDist: 80,
-      evadeTime: (7 + 1.3 * this.heat) * (0.6 + 0.4 * c),
-      canEvade: t > 20,
+      evadeTime: (9 + 1.5 * this.heat) * (0.6 + 0.4 * c),
+      canEvade: t > 40, // 始まってすぐ（警察が 2 台だけの間）は逃げ切りにしない
     };
   }
 
@@ -140,6 +150,12 @@ export class Game {
 
   // ---- 毎フレーム ----
   update(rawDt, realDt = rawDt) {
+    // スローモーション：実時間で進め、ゲームの時間の倍率を決める（大破・逃げ切りの演出中は下の wrecking の処理が決める）
+    if (this.state !== 'wrecking' && this.state !== 'paused') {
+      this.slowmo.update(rawDt);
+      this.timeScale = this.state === 'playing' ? this.slowmo.scale : 1;
+    }
+    // ゲームの時間（物理・警察・一般車・火花や煙・パトランプ）はすべてこの dt で進む。キー入力は毎フレームそのまま読む
     const dt = rawDt * this.timeScale;
     const P = this.player;
     const B = P.body;
@@ -188,7 +204,7 @@ export class Game {
     const h = dt / steps;
     let maxImpact = 0;
     for (let s = 0; s < steps; s++) {
-      if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn, cap });
+      if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn, cap, steerDt: h / Math.max(0.05, this.timeScale) });
       if (!this.debugNoWalls) resolveBuildings(B, P.contact); // debugNoWalls はドリフト計測用（ふだんは常に判定する）
       if (P.contact.impact > maxImpact) { maxImpact = P.contact.impact; Object.assign(this.contact, P.contact); }
     }
@@ -228,8 +244,11 @@ export class Game {
           this.bonus += pts;
           this.hud.popup(`DRIFT +${pts}`, 'drift');
         }
+        // 長く・きれいに（ぶつからずに）決めて抜けた → スロー
+        if (this.driftT > 1.8 && !P.contact.hit && this.time - this.lastHitT > this.driftT) this.slowmo.trigger('drift');
         this.driftT = 0; this.driftPts = 0;
       }
+      this.checkCloseCall(dt);
       this.score = Math.floor(this.distance) + this.bonus;
       // 手配レベル
       const t = this.time;
@@ -352,6 +371,7 @@ export class Game {
     dmg = Math.min(dmg, kind === 'wall' ? 38 : 28);
     if (kind !== 'wall') { if (this.hitCd > 0) dmg *= 0.15; else if (dmg > 3) this.hitCd = 0.45; }
     if (playing) P.health -= dmg;
+    if (impact > 3) this.lastHitT = this.time;
     const k = clamp(impact / 25, 0, 1);
     this.shake += 0.25 + k * 1.2;
     if (dmg > 2) this.flash = Math.min(1, this.flash + 0.25 + k * 0.6);
@@ -369,7 +389,41 @@ export class Game {
     u.crashCd = this.time + 3;
     this.audio.crash(0.4);
     this.hud.popup(label, 'drift');
-    if (this.state === 'playing') this.bonus += pts;
+    if (this.state === 'playing') {
+      this.bonus += pts;
+      if (u.dist < 45) this.slowmo.trigger('copCrash'); // パトカーを振り切った・クラッシュさせた瞬間 → スロー
+    }
+  }
+
+  // 危機一髪：建物（や岸）のすぐ横を、ぶつからずに高速で抜けた瞬間
+  // 車体の外周の 6 点で「建物からの距離」を調べ、0.9m 未満まで近づいてから 2.2m 以上に離れたら成立（壁に沿って長く走るのは除く）
+  checkCloseCall(dt) {
+    if (this.debugNoWalls) return; // 壁を切った計測中は数えない
+    const B = this.player.body, P = this.player, cc = this.closeCall, map = getMap();
+    const fx = Math.sin(B.heading), fz = Math.cos(B.heading), lx = Math.cos(B.heading), lz = -Math.sin(B.heading);
+    let gap = Infinity;
+    for (const [sx, sz] of CC_POINTS) {
+      const ox = sx * B.halfW, oz = sz * B.halfL;
+      gap = Math.min(gap, map.clearanceAt(B.x + lx * ox + fx * oz, B.z + lz * ox + fz * oz));
+    }
+    const fast = B.speed > 28;
+    if (!cc.on) {
+      if (gap < 0.9 && fast && !P.contact.hit) { cc.on = true; cc.t = 0; cc.min = gap; cc.dirty = false; }
+      return;
+    }
+    cc.t += dt;
+    cc.min = Math.min(cc.min, gap);
+    if (P.contact.hit) cc.dirty = true;
+    if (gap > 2.2 || !fast) {
+      if (!cc.dirty && fast && cc.t < 1.2 && this.time - this.lastHitT > 1) {
+        this.closeCalls++;
+        this.bonus += 150;
+        this.hud.popup('CLOSE CALL +150', 'near');
+        this.audio.whoosh();
+        this.slowmo.trigger('closeCall');
+      }
+      cc.on = false;
+    }
   }
 
   // 警察からの知らせ（検問・見失った・見つかった）
@@ -381,7 +435,7 @@ export class Game {
       if (e.type === 'roadblock') { this.hud.popup('ROADBLOCK AHEAD', 'heat'); this.audio.alarm(); }
       else if (e.type === 'lost') { this.hud.popup('LOST THEM — STAY HIDDEN', 'near'); }
       else if (e.type === 'spotted') { this.hud.popup('SPOTTED!', 'heat'); this.audio.blip(990, 0.1, 0.07, 'square'); this.audio.blip(740, 0.14, 0.07, 'square', 0.12); }
-      else if (e.type === 'roadblockRun' && e.clean) { this.bonus += 500; this.hud.popup('ROADBLOCK RUN +500', 'drift'); this.audio.whoosh(); }
+      else if (e.type === 'roadblockRun' && e.clean) { this.bonus += 500; this.hud.popup('ROADBLOCK RUN +500', 'drift'); this.audio.whoosh(); this.slowmo.trigger('roadblock'); }
     }
     ev.length = 0;
   }
@@ -396,7 +450,11 @@ export class Game {
         o.relMax = Math.max(o.relMax, Math.hypot(P.vx - o.body.vx, P.vz - o.body.vz));
       } else if (o.tracking) {
         o.tracking = false;
-        if (!o.hitPlayer && o.minDist < 4.3 && P.speed > 20 && o.relMax > 12 && this.state === 'playing') this.nearMiss(kind);
+        if (!o.hitPlayer && o.minDist < 4.3 && P.speed > 20 && o.relMax > 12 && this.state === 'playing') {
+          this.nearMiss(kind);
+          // とくにぎりぎり（車の中心どうし 3.6m 未満 ≒ 車体の間 1.6m 未満）を高速で抜けた → スロー
+          if (o.minDist < 3.6 && P.speed > 28 && o.relMax > 20) this.slowmo.trigger('nearMiss');
+        }
       }
     };
     for (const u of this.police.units) check(u, 'police');

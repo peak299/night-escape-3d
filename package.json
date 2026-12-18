@@ -14,7 +14,10 @@
     "bot": "node scripts/bot.mjs",
     "arcade": "node scripts/arcade-test.mjs",
     "feel": "node scripts/feel-bot.mjs",
-    "build:single": "node scripts/build-single.mjs"
+    "build:single": "node scripts/build-single.mjs",
+    "chase": "node scripts/chase-bot.mjs",
+    "slowmo": "node scripts/slowmo-check.mjs",
+    "camera": "node scripts/camera-check.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

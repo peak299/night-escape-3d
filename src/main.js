@@ -15,6 +15,7 @@ import { TuningPanel } from './ui/tuning.js';
 import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, nextQuality } from './quality.js';
 import { readFlags, installShaderErrorHook, measureFrame, isBlack, glReport, note, shaderErrors, injectNaN } from './safety.js';
 import { damp } from './util.js';
+import { getMap } from './world/map.js';
 import { loadCopTemplate } from './vehicles/copModel.js';
 import { setCopTemplate } from './vehicles/carModel.js';
 import copModelUrl from './assets/models/cop.glb?url';
@@ -212,7 +213,7 @@ function frame(now) {
   game.update(rawDt, realDt);
   const B = game.player.body;
   if (game.state === 'title') chase.updateTitle(rawDt, B);
-  else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake, ...pursuitThreat(B) });
+  else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake, slow: game.slowmo.k, ...pursuitThreat(B) });
 
   speedLines.update(rawDt, game.state === 'playing' ? B.speed : 0, game.player.nitroOn);
   city.update(B.x, B.z, rawDt);
@@ -234,6 +235,7 @@ function frame(now) {
   audio.updateSkid(playing || game.state === 'wrecking' ? Math.max(0, (B.slip - 4.5) / 6) * Math.min(1, B.speed / 10) : 0);
   audio.updateSiren(sirenList, game.heat, game.state !== 'title');
   audio.updateNitro(game.player.nitroOn);
+  audio.setSlow(game.state === 'paused' ? 0 : game.slowmo.k);
   audio.updateHeli(game.heli.distTo(cx, cz), game.heli.active && game.state !== 'title');
 
   // ポストエフェクトのパラメータ
@@ -241,6 +243,7 @@ function frame(now) {
   u.uTime.value = elapsed;
   u.uRadial.value = damp(u.uRadial.value, game.player.nitroOn ? 1 : Math.max(0, (B.speed - 50) / 60), 4, rawDt);
   u.uFlash.value = game.flash * 0.6;
+  u.uVignette.value = 1 + game.slowmo.k * 0.7; // スローの間は周りを少し暗くして車を目立たせる
   u.uDamage.value = playing ? Math.max(0, 1 - game.player.health / 35) : 0;
   post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
   // いちばん近いパトカーの赤・青の光を、画面の端ににじませる（45m 以内）
@@ -343,7 +346,7 @@ window.__NE = {
       health: Math.round(game.player.health), nitro: Math.round(game.player.nitro), police: game.police.units.length, heat: game.heat,
       drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pos: [Math.round(B.x), Math.round(B.z)],
       nearestCop: Math.round(game.police.nearest(B.x, B.z).dist), glError: renderer.getContext().getError(),
-      known: game.police.known, evade: +game.police.evade.toFixed(2), bust: +game.bust.toFixed(2), roles: game.police.units.map((x) => (x.parked ? 'P' : x.role[0])).join(''), heli: game.heli.active,
+      slowmo: game.slowmo.count, timeScale: +game.timeScale.toFixed(2), known: game.police.known, evade: +game.police.evade.toFixed(2), bust: +game.bust.toFixed(2), roles: game.police.units.map((x) => (x.parked ? 'P' : x.role[0])).join(''), heli: game.heli.active,
     };
   },
   debugSkip(sec) { game.time += sec; },
@@ -351,6 +354,7 @@ window.__NE = {
   debugAI() { return { stuck: game.police.stuckEvents || 0, dists: game.police.units.map((u) => Math.round(u.dist)), speeds: game.police.units.map((u) => Math.round(u.body.speed * 3.6)) }; },
   debugKill() { game.player.health = 0; },
   debugNoWalls(on) { game.debugNoWalls = on; },
+  clear(x, z) { return getMap().clearanceAt(x, z); }, // 検証用：建物からの距離（m）
   setQuality(q) { applyQuality(q, false); },
   get quality() { return quality; },
   guard,
