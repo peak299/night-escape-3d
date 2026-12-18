@@ -145,7 +145,7 @@ applyQuality(quality, false);
 
 hud.showTitle(game.best);
 hud.setMuted(audio.muted);
-city.update(0, 0, 0);
+city.update(game.player.body.x, game.player.body.z, 0);
 
 // 画面のボタン
 document.getElementById('start-btn').addEventListener('click', () => game.start());

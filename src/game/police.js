@@ -1,6 +1,9 @@
 // 警察車両の AI：追跡・先回り・体当たり・道路に沿った経路選択
+// 経路：目標が見通せれば直行。見通せなければ、道路のつながり（map.js）でプレイヤーまでの道のりを求め、
+//       「見通せる交差点」のうち「そこまでの距離 + そこからプレイヤーまでの道のり」が最小のものを経由点にする。
 import * as THREE from 'three';
-import { BLOCK, POLICE_BASE } from '../config.js';
+import { POLICE_BASE } from '../config.js';
+import { getMap } from '../world/map.js';
 import { CarBody } from '../vehicles/carBody.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { lineClear, solidAt, snapToLane, resolveBuildings } from './collision.js';
@@ -80,22 +83,20 @@ export class PoliceManager {
   plan(u, tx, tz) {
     const b = u.body;
     if (lineClear(b.x, b.z, tx, tz, 1.4)) return { x: tx, z: tz, direct: true };
-    const ci = Math.round(b.x / BLOCK), cj = Math.round(b.z / BLOCK);
+    const map = getMap();
+    const field = this.field;
     const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
-    let best = null, bestCost = Infinity;
-    for (let i = ci - 2; i <= ci + 2; i++) {
-      for (let j = cj - 2; j <= cj + 2; j++) {
-        const nx = i * BLOCK, nz = j * BLOCK;
-        const dx = nx - b.x, dz = nz - b.z;
-        const dn = Math.hypot(dx, dz);
-        if (dn < 7) continue;
-        if (!lineClear(b.x, b.z, nx, nz, 1.4)) continue;
-        const facing = (dx * fx + dz * fz) / dn; // 1: 前方
-        const cost = dn + Math.abs(tx - nx) + Math.abs(tz - nz) + (1 - facing) * 18;
-        if (cost < bestCost) { bestCost = cost; best = { x: nx, z: nz, direct: false }; }
-      }
+    const cands = [];
+    for (const n of map.nodesNear(b.x, b.z, 2)) {
+      const dx = n.x - b.x, dz = n.z - b.z;
+      const dn = Math.hypot(dx, dz);
+      if (dn < 7 || dn > 175) continue;
+      const facing = (dx * fx + dz * fz) / dn; // 1: 前方
+      cands.push({ n, cost: dn + (field ? field[n.id] : Math.hypot(tx - n.x, tz - n.z)) + (1 - facing) * 18 });
     }
-    return best || { x: tx, z: tz, direct: true };
+    cands.sort((p, q) => p.cost - q.cost);
+    for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4)) return { x: c.n.x, z: c.n.z, direct: false };
+    return { x: tx, z: tz, direct: true };
   }
 
   update(dt, player, diff, onContact) {
@@ -108,6 +109,9 @@ export class PoliceManager {
       this.spawnTimer = diff.spawnInterval;
     }
     const lead = diff.lead;
+    // プレイヤーまでの道のり（すべての交差点）を 0.3 秒ごとに計算し直す
+    this.fieldT = (this.fieldT || 0) - dt;
+    if (this.fieldT <= 0 || !this.field) { this.fieldT = 0.3; this.field = getMap().distanceField(P.x, P.z); }
     for (let k = this.units.length - 1; k >= 0; k--) {
       const u = this.units[k];
       const b = u.body;

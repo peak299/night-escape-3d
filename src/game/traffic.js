@@ -1,5 +1,9 @@
-// 一般車：車線に沿って走る。ぶつけられると制御を失う。
+// 一般車：道路のつながりに沿って車線を走り、交差点で曲がる（ロータリーは反時計回り）。ぶつけられると制御を失う。
+// 3 台に 1 台くらいは黄色いタクシー（屋根に灯り。文字やロゴは無し）。
+import * as THREE from 'three';
+import { LAYER_GLOW } from '../config.js';
 import { CarBody } from '../vehicles/carBody.js';
+import { LaneFollower } from './laneFollow.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { snapToLane, solidAt, resolveBuildings } from './collision.js';
 import { clamp, wrapAngle, rand, pick } from '../util.js';
@@ -7,20 +11,30 @@ import { clamp, wrapAngle, rand, pick } from '../util.js';
 const COLORS = [0x2b4c9a, 0xd8d8dc, 0x111114, 0x8a1d1d, 0x3f6f4f, 0xc9a13a, 0x5a5f6a, 0x7a3aa0, 0x2a8f96, 0xe06a1c];
 const TYPES = ['sedan', 'sedan', 'hatch', 'hatch', 'van'];
 
+let taxiLampMat = null;
 class TrafficCar {
-  constructor(scene) {
-    this.type = pick(TYPES);
+  constructor(scene, taxi) {
+    this.type = taxi ? 'sedan' : pick(TYPES);
+    this.taxi = taxi;
     this.body = new CarBody({ maxSpeed: 22, accel: 8, grip: 8, mass: this.type === 'van' ? 1.6 : 1.0 });
-    this.model = createCarModel({ type: this.type, role: 'civilian', color: pick(COLORS) });
+    this.model = createCarModel({ type: this.type, role: 'civilian', color: taxi ? 0xf2b10c : pick(COLORS) });
+    if (taxi) {
+      if (!taxiLampMat) taxiLampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.1, 0.9) });
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 0.32), taxiLampMat);
+      lamp.position.set(0, this.model.dims.roofH + 0.12, -0.1);
+      lamp.layers.enable(LAYER_GLOW);
+      this.model.chassis.add(lamp);
+    }
     scene.add(this.model.group);
     this.contact = {};
+    this.nav = new LaneFollower();
   }
 }
 
 export class TrafficManager {
   constructor(scene, count = 16) {
     this.cars = [];
-    for (let i = 0; i < count; i++) this.cars.push(new TrafficCar(scene));
+    for (let i = 0; i < count; i++) this.cars.push(new TrafficCar(scene, i % 3 === 0));
   }
 
   reset(player) {
@@ -37,7 +51,7 @@ export class TrafficManager {
       if (Math.hypot(s.x - player.x, s.z - player.z) < 30) continue;
       if (this.cars.some((o) => o !== c && o.active && Math.hypot(o.body.x - s.x, o.body.z - s.z) < 12)) continue;
       c.body.reset(s.x, s.z, s.heading);
-      c.lane = s;
+      c.nav.reset(s);
       c.cruise = rand(11, 19);
       c.body.vx = Math.sin(s.heading) * c.cruise; c.body.vz = Math.cos(s.heading) * c.cruise;
       c.wrecked = 0;
@@ -62,15 +76,13 @@ export class TrafficManager {
       if (c.wrecked > 0) {
         c.wrecked -= dt;
       } else {
-        const L = c.lane;
-        // 車線中心の少し先を目標にする
-        const fx = L.axis === 'x' ? L.dir : 0, fz = L.axis === 'z' ? L.dir : 0;
-        const ax = L.axis === 'z' ? L.x : b.x + fx * 12;
-        const az = L.axis === 'x' ? L.z : b.z + fz * 12;
-        const desired = Math.atan2(ax - b.x, az - b.z);
+        // 車線の 12m 先を目標にする。曲がる交差点の手前では減速
+        const tg = c.nav.target(b.x, b.z, 12);
+        const desired = Math.atan2(tg.x - b.x, tg.z - b.z);
         const da = wrapAngle(desired - b.heading);
         steer = clamp(-da * 2, -1, 1);
         let target = c.cruise;
+        if (Math.abs(tg.turn) > 0.4 && tg.remaining < 26) target = Math.min(target, 7 + tg.remaining * 0.2);
         // 前方の車に合わせて減速
         for (const o of others) {
           if (o === b) continue;

@@ -1,12 +1,5 @@
 // ワールドとゲームの定数
-export const BLOCK = 64; // 街区の周期（道路中心から道路中心まで, m）
-export const ROAD = 18; // 道路幅
-export const HALF_ROAD = ROAD / 2;
-export const SIDEWALK = 3;
-export const LOT_HALF = (BLOCK - ROAD) / 2; // 街区（歩道込み）の半幅 = 23
-export const BUILD_HALF = LOT_HALF - SIDEWALK; // ビル敷地の半幅 = 20（衝突判定に使う）
-export const GRID_RADIUS = 3; // プレイヤー周辺に置く街区の半径（7x7）
-export const LANES = [2.25, 6.75]; // 道路中心からの車線オフセット
+// 町の形（道路・街区・地区・ロータリー・塔の位置）は src/world/map.js にまとめてある（2026-12-18 に碁盤の目の無限の町から作り直した）
 
 export const LAYER_GLOW = 1; // 濡れた路面に映り込む発光物のレイヤー
 

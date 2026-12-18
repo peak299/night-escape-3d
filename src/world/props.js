@@ -1,11 +1,12 @@
 // 街の小物（街路樹・ゴミ箱・消火栓・ガードレール・駐車している車・光の円錐・信号機・屋上の室外機や給水タンク・アンテナ）。
 // 同じ形のものは InstancedMesh 1 つにまとめて描くので、何百個置いても描画回数（ドローコール）は種類の数だけ。
-// 置く場所は街区のバリエーションごとに「ローカル座標の一覧」として持ち、街区を置き直すたびに行列だけ書き換える。
+// 町じゅうの小物の一覧（city.js が作る）から、プレイヤーの近くにあるものだけを選んで行列を書き換える。
+// 2026-12-18：東京×ニューヨークの町に合わせて、自動販売機・電柱・提灯・赤白のアンテナ塔・コンテナ・係船柱を追加。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LAYER_GLOW } from '../config.js';
-import { hash2 } from '../util.js';
 import { radialTexture } from '../vehicles/carModel.js';
+import { makeVendingTexture, makeLatticeTexture, makeContainerTexture } from './cityTextures.js';
 
 // 頂点カラー付きにして、くっつけられる形にそろえる
 function part(geo, col, tx = 0, ty = 0, tz = 0, ry = 0) {
@@ -125,13 +126,76 @@ function signalPole() {
   ]);
 }
 
-const TYPES = ['tree', 'car', 'bin', 'hydrant', 'rail', 'ac', 'tank', 'antenna', 'cone', 'signal', 'avlight'];
+
+// 自動販売機の箱（正面の光る面は別の InstancedMesh）
+function vending() {
+  return merge([
+    part(new THREE.BoxGeometry(0.95, 1.85, 0.75), [0.82, 0.84, 0.88], 0, 0.925, 0),
+    part(new THREE.BoxGeometry(1.0, 0.08, 0.8), [0.3, 0.3, 0.33], 0, 1.89, 0),
+  ]);
+}
+function vendFront() { const g = new THREE.PlaneGeometry(0.8, 1.6); g.translate(0, 1.0, 0.381); return g; }
+// 電柱（コンクリートの柱・腕木・変圧器）
+function utilityPole() {
+  const C = [0.46, 0.46, 0.44], D = [0.2, 0.2, 0.22];
+  return merge([
+    part(new THREE.CylinderGeometry(0.13, 0.17, 9.5, 8), C, 0, 4.75, 0),
+    part(new THREE.BoxGeometry(1.9, 0.1, 0.1), D, 0, 8.9, 0),
+    part(new THREE.BoxGeometry(1.5, 0.1, 0.1), D, 0, 8.2, 0),
+    part(new THREE.CylinderGeometry(0.28, 0.28, 0.75, 10), [0.36, 0.38, 0.4], 0.32, 6.6, 0),
+    part(new THREE.BoxGeometry(0.16, 0.5, 0.06), [0.85, 0.85, 0.8], 0, 2.6, 0.16), // 番号札
+  ]);
+}
+// 提灯（赤く光る）
+function lantern() {
+  const g = new THREE.SphereGeometry(0.28, 10, 7);
+  g.scale(1, 1.3, 1);
+  return merge([part(g, [1, 1, 1], 0, 0, 0)]);
+}
+// 赤白の格子のアンテナ塔（高さ 1 を縦に伸ばして使う。帯の色は頂点カラー）
+function latticeMast() {
+  const parts = [];
+  const bands = 7;
+  for (let b = 0; b < bands; b++) {
+    const y0 = b / bands, y1 = (b + 1) / bands;
+    const w0 = 1.6 * (1 - y0 * 0.75), w1 = 1.6 * (1 - y1 * 0.75);
+    const col = b % 2 ? [0.95, 0.95, 0.95] : [0.9, 0.12, 0.08];
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const g = new THREE.BufferGeometry();
+      const P = [[-w0 / 2, y0], [w0 / 2, y0], [w1 / 2, y1], [-w1 / 2, y1]].map(([x, y]) => [x, y, (w0 + (w1 - w0) * ((y - y0) / (y1 - y0))) / 2]);
+      const pos = [], uv = [];
+      for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(...P[i]); uv.push(i === 0 || i === 3 ? 0 : 1, i < 2 ? 0 : 1); }
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.computeVertexNormals();
+      g.rotateY(a);
+      parts.push(part(g, col));
+    }
+  }
+  return merge(parts);
+}
+function container() {
+  const g = new THREE.BoxGeometry(12.2, 2.59, 2.44);
+  g.translate(0, 1.295, 0);
+  return merge([part(g, [1, 1, 1])]);
+}
+function bollard() {
+  return merge([part(new THREE.CylinderGeometry(0.18, 0.24, 0.6, 8), [0.12, 0.12, 0.13], 0, 0.3, 0), part(new THREE.SphereGeometry(0.2, 8, 4, 0, 6.29, 0, 1.6), [0.12, 0.12, 0.13], 0, 0.6, 0)]);
+}
+
 const SIGNAL_COLORS = [new THREE.Color(3.2, 0.12, 0.08), new THREE.Color(3.2, 1.7, 0.1), new THREE.Color(0.1, 3.2, 1.0)];
 const SIGNAL_OFF = [new THREE.Color(0.12, 0.02, 0.02), new THREE.Color(0.12, 0.08, 0.02), new THREE.Color(0.02, 0.1, 0.05)];
 const CAR_COLORS = [0xe8eaef, 0x2a2c33, 0xc42a30, 0x3b62a8, 0xb8bcc4, 0x5f7a5c, 0xe0c890, 0x8e4bb0].map((c) => new THREE.Color(c));
+export const CONTAINER_COLORS = [0xb8342a, 0x2a5fa8, 0x2f8a4a, 0xd88a1e, 0x8a8f96, 0x6a2f86, 0x1f7f86, 0xc9b23a].map((c) => new THREE.Color(c));
+const VEND_COLORS = [new THREE.Color(2.2, 2.3, 2.6), new THREE.Color(2.6, 1.2, 1.2), new THREE.Color(1.2, 1.8, 2.8), new THREE.Color(2.4, 2.4, 1.5)];
+const LANTERN = new THREE.Color(2.1, 0.42, 0.16);
+
+// 小物の種類と「低」画質で隠すもの
+const LOW_HIDE = ['bin', 'hydrant', 'antenna', 'shadow', 'cone', 'vending', 'vendlight', 'pole', 'lantern', 'bollard'];
 
 export class Props {
-  constructor(scene, blinkMat, maxSlots = 49) {
+  constructor(scene, blinkMat) {
     this.scene = scene;
     const std = (o) => new THREE.MeshStandardMaterial({ vertexColors: true, ...o });
     // 街灯の光の円錐：上ほど明るく、縁（正面から見て横の部分）ほど薄くして、霧の中の光の柱に見せる
@@ -140,8 +204,12 @@ export class Props {
       uniforms: { ...THREE.UniformsLib.fog, uColor: { value: new THREE.Color(0.2, 0.15, 0.09) } },
       vertexShader: `#include <common>
         #include <fog_pars_vertex>
-        varying float vY; varying float vEdge;
+        varying float vY; varying float vEdge; varying vec3 vTint;
         void main() {
+          vTint = vec3(1.0);
+          #ifdef USE_INSTANCING_COLOR
+            vTint = instanceColor;
+          #endif
           vec4 p = vec4(position, 1.0); vec3 n = normal;
           #ifdef USE_INSTANCING
             p = instanceMatrix * p; n = mat3(instanceMatrix) * n;
@@ -155,11 +223,10 @@ export class Props {
         }`,
       fragmentShader: `#include <common>
         #include <fog_pars_fragment>
-        uniform vec3 uColor; uniform sampler2D tGrad; varying float vY; varying float vEdge;
+        uniform vec3 uColor; varying float vY; varying float vEdge; varying vec3 vTint;
         void main() {
-          // vY は下が 0、上（灯り）が 1
           float a = (0.2 + 0.8 * vY * vY) * pow(vEdge, 1.6) * smoothstep(0.0, 0.25, vY);
-          gl_FragColor = vec4(uColor * a, 1.0);
+          gl_FragColor = vec4(uColor * vTint * a, 1.0);
           #ifdef USE_FOG
             #ifdef FOG_EXP2
               float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
@@ -173,50 +240,67 @@ export class Props {
     const coneGeo = new THREE.CylinderGeometry(0.22, 3.1, 7.0, 20, 1, true);
     coneGeo.translate(0, 3.5, 0);
     const lampGeo = new THREE.CircleGeometry(0.11, 10);
-    lampGeo.rotateY(0);
+    const lattice = makeLatticeTexture();
+    lattice.repeat.set(1, 6);
     this.defs = {
-      tree: { geo: foliage(), mat: std({ roughness: 0.9 }), per: 16, cast: true },
-      car: { geo: parkedCar(), mat: std({ roughness: 0.32, metalness: 0.3, envMapIntensity: 1.4 }), per: 24, cast: true, color: true },
-      bin: { geo: bin(), mat: std({ roughness: 0.7, metalness: 0.2 }), per: 8 },
-      hydrant: { geo: hydrant(), mat: std({ roughness: 0.5, metalness: 0.2 }), per: 4 },
-      rail: { geo: guardrail(), mat: std({ roughness: 0.35, metalness: 0.75 }), per: 24 },
-      ac: { geo: acUnit(), mat: std({ roughness: 0.6, metalness: 0.4 }), per: 36, cast: true },
-      tank: { geo: waterTank(), mat: std({ roughness: 0.8 }), per: 8, cast: true },
-      antenna: { geo: antenna(), mat: std({ roughness: 0.5, metalness: 0.6 }), per: 8 },
-      cone: { geo: coneGeo, mat: cone, per: 10, order: 3 },
-      signal: { geo: signalPole(), mat: std({ roughness: 0.5, metalness: 0.5 }), per: 4 },
-      lamp: { geo: lampGeo, mat: new THREE.MeshBasicMaterial({ color: 0xffffff }), per: 24, glow: true, color: true },
-      avlight: { geo: new THREE.OctahedronGeometry(0.32, 0), mat: blinkMat, per: 24, glow: true },
-      shadow: { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat: new THREE.MeshBasicMaterial({ map: radialTexture(), color: 0x000000, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), per: 52, order: 1 },
+      tree: { geo: foliage(), mat: std({ roughness: 0.9 }), cast: true },
+      car: { geo: parkedCar(), mat: std({ roughness: 0.32, metalness: 0.3, envMapIntensity: 1.4 }), cast: true, color: true },
+      bin: { geo: bin(), mat: std({ roughness: 0.7, metalness: 0.2 }) },
+      hydrant: { geo: hydrant(), mat: std({ roughness: 0.5, metalness: 0.2 }) },
+      rail: { geo: guardrail(), mat: std({ roughness: 0.35, metalness: 0.75 }) },
+      ac: { geo: acUnit(), mat: std({ roughness: 0.6, metalness: 0.4 }), cast: true },
+      tank: { geo: waterTank(), mat: std({ roughness: 0.8 }), cast: true },
+      antenna: { geo: antenna(), mat: std({ roughness: 0.5, metalness: 0.6 }) },
+      cone: { geo: coneGeo, mat: cone, order: 3, color: true },
+      signal: { geo: signalPole(), mat: std({ roughness: 0.5, metalness: 0.5 }) },
+      lamp: { geo: lampGeo, mat: new THREE.MeshBasicMaterial({ color: 0xffffff }), glow: true, color: true },
+      avlight: { geo: new THREE.OctahedronGeometry(0.32, 0), mat: blinkMat, glow: true },
+      shadow: { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat: new THREE.MeshBasicMaterial({ map: radialTexture(), color: 0x000000, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), order: 1 },
+      vending: { geo: vending(), mat: std({ roughness: 0.4, metalness: 0.3 }) },
+      vendlight: { geo: vendFront(), mat: new THREE.MeshBasicMaterial({ map: makeVendingTexture() }), glow: true, color: true },
+      pole: { geo: utilityPole(), mat: std({ roughness: 0.8 }) },
+      lantern: { geo: lantern(), mat: new THREE.MeshBasicMaterial({ color: 0xffffff }), glow: true, color: true },
+      mast: { geo: latticeMast(), mat: std({ map: lattice, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.3, emissive: 0x200404 }), cast: true },
+      container: { geo: container(), mat: new THREE.MeshStandardMaterial({ map: makeContainerTexture(), roughness: 0.55, metalness: 0.35 }), cast: true, color: true },
+      bollard: { geo: bollard(), mat: std({ roughness: 0.6, metalness: 0.3 }) },
     };
     this.mesh = {};
+    this.signals = []; // [{ index (lamp の先頭), axis, phase }]
+    this.sigT = 0;
+    this.low = false;
+    this.items = [];
+  }
+
+  // 町じゅうの小物を登録する（種類ごとの最大数で InstancedMesh を作る）。
+  // item: { t: 種類, x, y, z, r（向き）, s, sy, sz（大きさ）, c（色の番号）, phase/axis（信号） }
+  setItems(items, caps) {
+    this.items = items;
     for (const [k, d] of Object.entries(this.defs)) {
-      const m = new THREE.InstancedMesh(d.geo, d.mat, d.per * maxSlots);
+      const cap = Math.max(1, caps[k] || 0);
+      const m = new THREE.InstancedMesh(d.geo, d.mat, cap);
       m.count = 0;
       m.castShadow = !!d.cast;
       m.receiveShadow = !!d.cast;
       if (d.glow) m.layers.enable(LAYER_GLOW);
       if (d.order) m.renderOrder = d.order;
-      if (d.color) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(d.per * maxSlots * 3).fill(1), 3);
-      m.frustumCulled = true;
-      scene.add(m);
+      if (d.color) m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+      this.scene.add(m);
       this.mesh[k] = m;
     }
-    this.signals = []; // [{ index (lamp の先頭), axis, phase }]
-    this.sigT = 0;
-    this.visible = { tree: true, car: true, bin: true, hydrant: true, cone: true, shadow: true };
+    this.setDetail(this.low ? 'low' : 'standard');
   }
 
   // 品質「低」では細かい小物を省く
   setDetail(level) {
-    const low = level === 'low' || level === 'min';
-    for (const k of ['bin', 'hydrant', 'antenna', 'shadow', 'cone']) this.mesh[k].visible = !low;
+    this.low = level === 'low' || level === 'min';
+    for (const k of LOW_HIDE) if (this.mesh[k]) this.mesh[k].visible = !this.low;
   }
 
-  // slots: [{ x, z, rot, props }]（props はバリエーションごとの一覧）
-  rebuild(slots) {
-    const m4 = new THREE.Matrix4(), slotM = new THREE.Matrix4(), loc = new THREE.Matrix4();
+  // list: 置く小物（プレイヤーの近く）
+  rebuild(list) {
+    const m4 = new THREE.Matrix4(), loc = new THREE.Matrix4(), lm = new THREE.Matrix4(), ry = new THREE.Matrix4();
     const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    const col = new THREE.Color();
     const counts = {};
     for (const k of Object.keys(this.mesh)) counts[k] = 0;
     this.signals.length = 0;
@@ -228,40 +312,37 @@ export class Props {
       if (color && mesh.instanceColor) mesh.setColorAt(i, color);
       return i;
     };
-    for (const s of slots) {
-      slotM.compose(pos.set(s.x, 0, s.z), q.setFromAxisAngle(up, s.rot), scl.set(1, 1, 1));
-      for (const p of s.props) {
-        loc.compose(pos.set(p.x, p.y || 0, p.z), q.setFromAxisAngle(up, p.r || 0), scl.set(p.s || 1, p.sy || p.s || 1, p.s || 1));
-        m4.multiplyMatrices(slotM, loc);
-        if (p.t === 'signal') {
+    const shadow = (x, y, z, sx, sz, r = 0) => { loc.compose(pos.set(x, y, z), q.setFromAxisAngle(up, r), scl.set(sx, 1, sz)); put('shadow', loc); };
+    for (const p of list) {
+      m4.compose(pos.set(p.x, p.y || 0, p.z), q.setFromAxisAngle(up, p.r || 0), scl.set(p.s || 1, p.sy || p.s || 1, p.sz || p.s || 1));
+      switch (p.t) {
+        case 'signal': {
           put('signal', m4);
-          // 腕が世界の x 方向に伸びていれば、その下の道路は z 方向（＝ z 方向に走る車のための信号）
-          const axis = Math.abs(m4.elements[8]) > Math.abs(m4.elements[10]) ? 1 : 0;
-          const gx = Math.round(m4.elements[12] / 64), gz = Math.round(m4.elements[14] / 64);
-          const phase = ((hash2(gx, gz) % 1000) / 1000) * 10;
           const first = counts.lamp;
           // 灯り（上から赤・黄・青）を箱の両側の面に置く（どちらから来る車にも見える）
           for (const side of [-1, 1]) for (let li = 0; li < 3; li++) {
-            loc.compose(pos.set(p.x, 0, p.z), q.setFromAxisAngle(up, p.r || 0), scl.set(1, 1, 1));
-            const lm = new THREE.Matrix4().makeTranslation(side * 0.22, 5.8 - li * 0.4, 4.3).multiply(new THREE.Matrix4().makeRotationY(side * Math.PI / 2));
-            m4.multiplyMatrices(slotM, loc).multiply(lm);
-            put('lamp', m4, SIGNAL_OFF[li]);
+            lm.makeTranslation(side * 0.22, 5.8 - li * 0.4, 4.3).multiply(ry.makeRotationY(side * Math.PI / 2));
+            loc.multiplyMatrices(m4, lm);
+            put('lamp', loc, SIGNAL_OFF[li]);
           }
-          this.signals.push({ index: first, axis, phase });
-          continue;
+          this.signals.push({ index: first, axis: p.axis || 0, phase: p.phase || 0 });
+          break;
         }
-        if (p.t === 'car') {
-          const ci = put('car', m4, CAR_COLORS[(p.c || 0) % CAR_COLORS.length]);
-          if (ci >= 0) { loc.compose(pos.set(p.x, 0.02, p.z), q.setFromAxisAngle(up, p.r || 0), scl.set(2.6, 1, 5.0)); m4.multiplyMatrices(slotM, loc); put('shadow', m4); }
-          continue;
+        case 'car': {
+          if (put('car', m4, CAR_COLORS[(p.c || 0) % CAR_COLORS.length]) >= 0) shadow(p.x, (p.y || 0) + 0.02, p.z, 2.6, 5.0, p.r || 0);
+          break;
         }
-        if (p.t === 'tree' || p.t === 'bin' || p.t === 'hydrant') {
+        case 'tree': case 'bin': case 'hydrant': case 'vending': {
           put(p.t, m4);
-          const k = p.t === 'tree' ? 3.6 : 1.0;
-          loc.compose(pos.set(p.x, 0.27, p.z), q.identity(), scl.set(k, 1, k)); m4.multiplyMatrices(slotM, loc); put('shadow', m4);
-          continue;
+          const k = p.t === 'tree' ? 3.6 * (p.s || 1) : 1.0;
+          shadow(p.x, (p.y || 0) + 0.02, p.z, k, k);
+          if (p.t === 'vending') put('vendlight', m4, VEND_COLORS[(p.c || 0) % VEND_COLORS.length]);
+          break;
         }
-        put(p.t, m4);
+        case 'cone': put('cone', m4, p.col ? col.setRGB(p.col[0], p.col[1], p.col[2]) : col.setRGB(1, 1, 1)); break;
+        case 'lantern': put('lantern', m4, LANTERN); break;
+        case 'container': put('container', m4, CONTAINER_COLORS[(p.c || 0) % CONTAINER_COLORS.length]); break;
+        default: put(p.t, m4);
       }
     }
     for (const [k, mesh] of Object.entries(this.mesh)) {
@@ -280,6 +361,7 @@ export class Props {
     if (this.sigT < 0.25) return;
     this.sigT = 0;
     const lamp = this.mesh.lamp;
+    if (!lamp) return;
     for (const s of this.signals) {
       const t = (time + s.phase + (s.axis ? 5 : 0)) % 10;
       const state = t < 4 ? 2 : t < 5 ? 1 : 0; // 0 赤 1 黄 2 青
@@ -288,5 +370,3 @@ export class Props {
     if (lamp.instanceColor) lamp.instanceColor.needsUpdate = true;
   }
 }
-
-export { TYPES };

@@ -1,5 +1,5 @@
-// 街並みの見た目の自己評価用：UI を隠して、場所と角度を変えて何枚も撮る。描画回数（ドローコール）も記録する。
-// 使い方: npm run build && node scripts/city-shots.mjs <名前>   （QUALITY=high|standard|low, BASE_URL=公開版）
+// 街並みの見た目の自己評価用：UI を隠して、地区ごとに場所と角度を変えて何枚も撮る。描画回数（ドローコール）も記録する。
+// 使い方: npm run build && node scripts/city-shots.mjs <名前>   （QUALITY=high|standard|low, BASE_URL=公開版, ONLY=avenue,alley のように絞れる）
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -23,32 +23,35 @@ const q = process.env.QUALITY ? `&quality=${process.env.QUALITY}` : '';
 await page.goto(`${BASE}?test=1&hq=1${q}`);
 await page.waitForFunction(() => window.__NE && window.__NE.ready);
 await page.addStyleTag({ content: '.layer,#mute,#tune-tip,#touch{display:none!important}' });
-// 駐車場のある街区を探す
-const park = await page.evaluate(() => {
-  const { city } = window.__NE;
-  for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) {
-    const h = ((Math.imul(i, 374761393) + Math.imul(j, 668265263)) | 0);
-    let x = Math.imul(h ^ (h >>> 13), 1274126177); x = (x ^ (x >>> 16)) >>> 0;
-    const v = city.variants[x % city.variants.length];
-    const car = v.props.find((p) => p.t === 'car');
-    if (car) { const rot = ((x >>> 8) % 4) * Math.PI / 2; const c = Math.cos(rot), s = Math.sin(rot); return { x: (i + 0.5) * 64 + car.x * c + car.z * s, z: (j + 0.5) * 64 - car.x * s + car.z * c }; }
-  }
-  return { x: 32, z: 32 };
+// 地図から撮影場所を探す
+const spots = await page.evaluate(() => {
+  const m = window.__NE.city.map;
+  const alley = m.alleys.filter((a) => a.axis === 'z').sort((a, b) => Math.hypot(a.x0 + 380, a.z0 + 200) - Math.hypot(b.x0 + 380, b.z0 + 200))[0];
+  const yard = m.yards[4];
+  return { alley: { x: (alley.x0 + alley.x1) / 2, z0: alley.z0, z1: alley.z1 }, yard };
 });
+const A = spots.alley, Y = spots.yard;
 // [名前, プレイヤーの位置x, z, カメラ位置, 注視点, fov]
 const views = [
-  ['street', 0, 0, [2, 1.6, -18], [-3, 3, 40], 60],
-  ['chase', 0, 120, [-2.2, 2.6, 113], [-2.2, 1.2, 128], 62],
-  ['intersection', 64, 64, [70, 5, 40], [56, 2, 80], 60],
-  ['storefront', 0, 200, [-6, 1.7, 188], [-18, 3.5, 205], 55],
-  ['shops', 0, 260, [-3.5, 2.2, 252], [-12, 2.8, 262], 60],
-  ['aerial', 0, 0, [60, 70, -60], [0, 0, 40], 55],
-  ['parking', park.x, park.z, [park.x + 10, 4.5, park.z - 10], [park.x, 0.5, park.z], 55],
-  ['sky', 0, 0, [0, 2, 0], [-38, 42, -56], 70],
-  ['moon', 0, 0, [32, 60, 32], [-348, 480, -528], 60],
+  ['avenue', -2.5, -224, [-1, 2.2, -236], [0, 30, -40], 62],
+  ['roundabout', 0, -60, [0, 120, -190], [0, 10, 0], 55],
+  ['ring-drive', 30, 6, [33, 2.4, -6], [14, 4, 30], 70],
+  ['tower', -36, -20, [-36, 2, -20], [0, 170, 0], 68],
+  ['scramble', -230, -293, [-225, 5, -288], [-252, 3, -322], 66],
+  ['alley', A.x, A.z0 + 10, [A.x, 2.0, A.z0 + 2], [A.x, 3.2, A.z1], 64],
+  ['tokyo-street', -384, -100, [-378, 2.2, -150], [-383, 8, -60], 62],
+  ['brick', 300, -440, [292, 2.5, -470], [300, 10, -400], 62],
+  ['warehouse', 480, 100, [474, 2.4, 60], [482, 5, 140], 62],
+  ['harbor', Y.x0 + 10, Y.z0 + 20, [Y.x0 - 6, 6, Y.z0 - 6], [Y.x0 + 40, 2, Y.z1], 62],
+  ['quay', -300, 620, [-330, 4, 600], [-260, 15, 650], 62],
+  ['brick-close', 240, -452, [236, 2.2, -453], [400, 9, -440], 62],
+  ['far-tower', 576, -576, [576, 2.5, -576], [0, 120, 0], 55],
+  ['diagonal', -160, -205, [-170, 2.5, -218], [0, 6, 0], 62],
 ];
+const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
 const stats = [];
 for (const [name, px, pz, cp, look, fov] of views) {
+  if (only && !only.includes(name)) continue;
   await page.evaluate(([px, pz, cp, look, fov]) => {
     const { game, chase, camera } = window.__NE;
     chase.updateTitle = () => {};
@@ -59,10 +62,12 @@ for (const [name, px, pz, cp, look, fov] of views) {
   }, [px, pz, cp, look, fov]);
   await page.waitForTimeout(2500);
   const st = await page.evaluate(() => window.__NE.debugState());
-  stats.push({ view: name, drawCalls: st.drawCalls, triangles: st.triangles, fps: st.fps });
+  stats.push({ view: name, drawCalls: st.drawCalls, triangles: st.triangles });
   await page.screenshot({ path: `screenshots/${NAME}-${name}.png` });
 }
+const info = await page.evaluate(() => ({ mapMs: window.__NE.city.map.genMs, buildMs: window.__NE.city.buildMs, chunks: window.__NE.city.chunks.size, props: window.__NE.city.propList.length }));
 console.table(stats);
+console.log('city:', JSON.stringify(info));
 console.log(errors.length ? 'ERRORS ' + errors.join('\n') : 'no errors');
 await browser.close(); if (server) try { process.kill(-server.pid); } catch {}
 process.exit(0);

@@ -1,52 +1,37 @@
-// 無限グリッド都市の衝突判定。座標を街区周期で割った余りから解析的に求める。
-import { BLOCK, BUILD_HALF, LANES } from '../config.js';
-import { mod } from '../util.js';
+// 当たり判定。町の設計図（src/world/map.js）の多角形（建物・コンテナ・中の島・海）を使う。
+//  ・solidAt(x, z, margin)：margin が 0 なら多角形で正確に、margin があれば 1m 方眼の「建物からの距離」で速く調べる
+//  ・penetration：めり込んだ点を、いちばん近い縁へ押し出す向きと深さ（車の押し戻しに使う）
+import { getMap } from '../world/map.js';
+
+const map = getMap();
 
 export function solidAt(x, z, margin = 0) {
-  const lx = mod(x, BLOCK) - BLOCK / 2;
-  const lz = mod(z, BLOCK) - BLOCK / 2;
-  const h = BUILD_HALF + margin;
-  return Math.abs(lx) < h && Math.abs(lz) < h;
+  if (margin <= 0) return !!map.insideObstacle(x, z);
+  return map.clearanceAt(x, z) < margin;
 }
 
 const _pen = { nx: 0, nz: 0, depth: 0 };
 export function penetration(x, z) {
-  const lx = mod(x, BLOCK) - BLOCK / 2;
-  const lz = mod(z, BLOCK) - BLOCK / 2;
-  const px = BUILD_HALF - Math.abs(lx);
-  const pz = BUILD_HALF - Math.abs(lz);
-  if (px <= 0 || pz <= 0) return null;
-  if (px < pz) { _pen.nx = Math.sign(lx) || 1; _pen.nz = 0; _pen.depth = px; }
-  else { _pen.nx = 0; _pen.nz = Math.sign(lz) || 1; _pen.depth = pz; }
-  return _pen;
+  return map.penetration(x, z, _pen);
 }
 
-export function lineClear(ax, az, bx, bz, margin = 1.5, step = 2.5) {
+export function lineClear(ax, az, bx, bz, margin = 1.5, step = 2) {
   const dx = bx - ax, dz = bz - az;
   const len = Math.hypot(dx, dz);
   const n = Math.max(1, Math.ceil(len / step));
   for (let i = 1; i <= n; i++) {
     const t = i / n;
-    if (solidAt(ax + dx * t, az + dz * t, margin)) return false;
+    if (map.clearanceAt(ax + dx * t, az + dz * t) < margin) return false;
   }
   return true;
 }
 
 // 任意の点を最寄りの道路の車線上にスナップし、走行方向（heading）も返す
 export function snapToLane(x, z, towardX, towardZ, r = Math.random) {
-  const rx = Math.round(x / BLOCK) * BLOCK;
-  const rz = Math.round(z / BLOCK) * BLOCK;
-  const lane = LANES[Math.floor(r() * LANES.length)];
-  if (Math.abs(x - rx) < Math.abs(z - rz)) {
-    // z 方向に伸びる道路（x = rx）
-    const dir = towardZ > z ? 1 : -1;
-    return { x: rx - lane * dir, z, heading: dir > 0 ? 0 : Math.PI, axis: 'z', dir, line: rx, lane };
-  }
-  const dir = towardX > x ? 1 : -1;
-  return { x, z: rz + lane * dir, heading: dir > 0 ? Math.PI / 2 : -Math.PI / 2, axis: 'x', dir, line: rz, lane };
+  return map.snapToLane(x, z, towardX, towardZ, r);
 }
 
-// 車体の四隅などのサンプル点でビルとの衝突を解決する。最大衝撃速度と接触点を返す。
+// 車体の四隅などのサンプル点で建物との衝突を解決する。最大衝撃速度と接触点を返す。
 const SAMPLES = [
   [1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0],
 ];
@@ -63,8 +48,10 @@ export function resolveBuildings(car, out) {
       const pz = car.z + lz * ox + fz * oz;
       const p = penetration(px, pz);
       if (!p) continue;
-      car.x += p.nx * p.depth;
-      car.z += p.nz * p.depth;
+      // 深すぎる押し出し（車体の幅以上）は、すり抜けて反対側に出たもの。浅い向きへ戻すため上限をつける
+      const depth = Math.min(p.depth, 3);
+      car.x += p.nx * depth;
+      car.z += p.nz * depth;
       const vn = car.vx * p.nx + car.vz * p.nz;
       if (vn < 0) {
         const e = 0.25;
@@ -91,7 +78,6 @@ export function resolveBuildings(car, out) {
   }
   return out;
 }
-
 // 車同士：前後 2 つの円で近似
 const _ca = [0, 0, 0, 0], _cb = [0, 0, 0, 0];
 function circles(car, arr) {

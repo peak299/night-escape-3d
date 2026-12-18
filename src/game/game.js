@@ -1,10 +1,14 @@
 // ゲーム本体：プレイヤー、警察、交通、スコア、ダメージ、演出のまとめ役
 import * as THREE from 'three';
-import { GAME, PLAYER_PARAMS, LANES } from '../config.js';
+import { GAME, PLAYER_PARAMS } from '../config.js';
+
+// スタート地点：中央のロータリー（目印の塔）へ向かう大通りの北側
+export const START = { x: -2.5, z: -224, heading: 0 };
 import { ArcadeBody } from '../vehicles/arcadeBody.js';
 import { loadTune } from '../ui/tuning.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
-import { resolveBuildings, collideCars } from './collision.js';
+import { resolveBuildings, collideCars, snapToLane } from './collision.js';
+import { LaneFollower } from './laneFollow.js';
 import { PoliceManager } from './police.js';
 import { TrafficManager } from './traffic.js';
 import { Pickups } from './pickups.js';
@@ -48,7 +52,8 @@ export class Game {
 
   reset() {
     const p = this.player;
-    p.body.reset(-LANES[0], 0, 0);
+    p.body.reset(START.x, START.z, START.heading);
+    this.ap = null;
     p.health = GAME.maxHealth;
     p.nitro = GAME.nitroMax * 0.6;
     p.nitroOn = false;
@@ -76,7 +81,7 @@ export class Game {
     this.fx.sparks.clear(); this.fx.smoke.clear(); this.fx.skids.clear();
     // タイトル用に後ろで待機するパトカー
     const u = this.police.spawn(p.body, this.difficulty(), true);
-    if (u) { u.body.reset(-LANES[1], -16, 0.25); }
+    if (u) { u.body.reset(START.x - 5, START.z - 16, 0.25); }
     syncCarModel(p.model, p.body, 0.016);
   }
 
@@ -235,24 +240,25 @@ export class Game {
   }
 
   // 検証用の簡易ボット：前方の交差点をランダムに選んで走る
+  // テスト用の自動運転：道路のつながりに沿って走り、交差点でときどき曲がる（曲がる前に減速）
   autoDrive(dt) {
     const B = this.player.body;
-    const BL = 64;
-    if (!this.apTarget || Math.hypot(this.apTarget.x - B.x, this.apTarget.z - B.z) < 9) {
-      const fx = Math.sin(B.heading), fz = Math.cos(B.heading);
-      const nx = Math.round(B.x / BL) * BL, nz = Math.round(B.z / BL) * BL;
-      const ax = Math.abs(fx) > Math.abs(fz) ? Math.sign(fx) : 0, az = ax ? 0 : Math.sign(fz);
-      const dirs = [[ax, az], [ax, az], [az, -ax], [-az, ax]];
-      const [dx, dz] = dirs[Math.floor(Math.random() * dirs.length)];
-      // 交差点の手前にいるなら、まずその交差点へ
-      const ahead = (nx - B.x) * fx + (nz - B.z) * fz;
-      this.apTarget = ahead > 9 ? { x: nx, z: nz } : { x: nx + dx * BL, z: nz + dz * BL };
-    }
-    const t = this.apTarget;
-    const da = Math.atan2(t.x - B.x, t.z - B.z) - B.heading;
+    const ap = this.ap || (this.ap = { nav: new LaneFollower(), stuck: 0, rev: 0 });
+    if (!ap.nav.e || Math.hypot(ap.lx - B.x, ap.lz - B.z) > 40) ap.nav.reset(snapToLane(B.x, B.z, B.x + Math.sin(B.heading) * 50, B.z + Math.cos(B.heading) * 50));
+    const look = clamp(B.speed * 0.45, 10, 26);
+    const tg = ap.nav.target(B.x, B.z, look, Math.random, 0.5);
+    ap.lx = B.x; ap.lz = B.z;
+    const da = Math.atan2(tg.x - B.x, tg.z - B.z) - B.heading;
     const a = Math.atan2(Math.sin(da), Math.cos(da));
-    const d = Math.hypot(t.x - B.x, t.z - B.z);
-    return { throttle: Math.abs(a) > 0.6 && B.vF > 16 ? -0.7 : (d < 35 && B.vF > 26 ? -0.2 : 1), steer: clamp(-a * 2.5, -1, 1), nitro: Math.abs(a) < 0.1 && d > 50 && this.player.nitro > 40 };
+    const corner = Math.abs(tg.turn) > 0.4 ? 15 : 60;
+    const brakeDist = Math.max(0, (B.vF * B.vF - corner * corner) / (2 * 24)) + 10;
+    let throttle = 1;
+    if (tg.remaining < brakeDist && B.vF > corner) throttle = -1;
+    else if (Math.abs(a) > 0.6 && B.vF > 16) throttle = -0.7;
+    ap.stuck = Math.abs(B.vF) < 2 ? ap.stuck + dt : 0;
+    if (ap.stuck > 1) { ap.rev = 1.0; ap.stuck = 0; }
+    if (ap.rev > 0) { ap.rev -= dt; return { throttle: -1, steer: clamp(a * 3, -1, 1), nitro: false }; }
+    return { throttle, steer: clamp(-a * 2.5, -1, 1), nitro: Math.abs(a) < 0.1 && tg.remaining > 80 && this.player.nitro > 40 };
   }
 
   allBodies() {

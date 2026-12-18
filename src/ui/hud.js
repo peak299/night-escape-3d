@@ -1,5 +1,5 @@
 // HUD と各画面（タイトル・ポーズ・ゲームオーバー）
-import { BLOCK } from '../config.js';
+import { getMap, GRID, RING } from '../world/map.js';
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Math.floor(n).toLocaleString('en-US');
@@ -116,15 +116,14 @@ export class HUD {
     c.rotate(B.heading + Math.PI);
     c.scale(scale, scale);
     c.translate(-B.x, -B.z);
-    // 道路（ワールド x → 画面 x を反転させて左右を合わせる）
-    c.strokeStyle = 'rgba(120,110,190,0.55)';
-    c.lineWidth = 18;
-    const r = 180;
-    const x0 = Math.floor((B.x - r) / BLOCK) * BLOCK, z0 = Math.floor((B.z - r) / BLOCK) * BLOCK;
-    c.beginPath();
-    for (let x = x0; x < B.x + r; x += BLOCK) { c.moveTo(x, B.z - r); c.lineTo(x, B.z + r); }
-    for (let z = z0; z < B.z + r; z += BLOCK) { c.moveTo(B.x - r, z); c.lineTo(B.x + r, z); }
-    c.stroke();
+    // 町の地図（1px = 1m の画像を、プレイヤーのまわり 400m 四方だけ切り出して描く）
+    const img = this.mapImage();
+    const sx = Math.max(0, Math.floor(B.x - 200 - GRID.x0)), sy = Math.max(0, Math.floor(B.z - 200 - GRID.z0));
+    const sw = Math.min(400, GRID.w - sx), sh = Math.min(400, GRID.h - sy);
+    if (sw > 0 && sh > 0) c.drawImage(img, sx, sy, sw, sh, GRID.x0 + sx, GRID.z0 + sy, sw, sh);
+    // 目印の塔
+    c.fillStyle = '#ff4060';
+    c.beginPath(); c.arc(RING.x, RING.z, 9, 0, Math.PI * 2); c.fill();
     // 一般車
     c.fillStyle = 'rgba(200,200,220,0.6)';
     for (const t of g.traffic.cars) if (t.active) { c.fillRect(t.body.x - 2, t.body.z - 2, 4, 4); }
@@ -146,5 +145,31 @@ export class HUD {
     c.restore();
     c.strokeStyle = 'rgba(255,80,200,0.7)'; c.lineWidth = 2;
     c.beginPath(); c.arc(W / 2, H / 2, W / 2 - 2, 0, Math.PI * 2); c.stroke();
+    // 塔が地図の外にあるときは、縁に向きの印
+    const dx = RING.x - B.x, dz = RING.z - B.z, dd = Math.hypot(dx, dz);
+    if (dd * scale > W / 2 - 8) {
+      const a = Math.atan2(dz, dx) + B.heading + Math.PI; // 地図と同じ回転
+      const R = W / 2 - 9;
+      const px = W / 2 + Math.cos(a) * R, py = H / 2 + Math.sin(a) * R;
+      c.save(); c.translate(px, py); c.rotate(a);
+      c.fillStyle = '#ff4060'; c.shadowColor = '#ff4060'; c.shadowBlur = 6;
+      c.beginPath(); c.moveTo(7, 0); c.lineTo(-4, 5); c.lineTo(-4, -5); c.closePath(); c.fill();
+      c.restore();
+    }
+  }
+
+  // 町の地図の画像（最初の 1 回だけ作る）：道路・歩道・建物・海を色分け
+  mapImage() {
+    if (this._mapImg) return this._mapImg;
+    const m = getMap();
+    const cv = document.createElement('canvas');
+    cv.width = GRID.w; cv.height = GRID.h;
+    const g = cv.getContext('2d');
+    const im = g.createImageData(GRID.w, GRID.h);
+    const COL = [[14, 26, 70, 200], [120, 110, 190, 150], [52, 46, 86, 150], [18, 14, 34, 120]];
+    for (let i = 0; i < GRID.w * GRID.h; i++) { const c = COL[m.land[i]]; im.data.set(c, i * 4); }
+    g.putImageData(im, 0, 0);
+    this._mapImg = cv;
+    return cv;
   }
 }
