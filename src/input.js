@@ -15,7 +15,20 @@ export class Input {
     addEventListener('blur', () => this.keys.clear());
   }
 
+  // タッチ用ボタンを出すのは、タッチで操作する端末のときだけ。
+  //   ・マウスなど細かく指せる入力がなく、タッチできる端末（スマホ・タブレット）は最初から出す
+  //   ・パソコン（タッチ画面付きも含む）は最初は出さず、画面に指で触れたら出す。キーボードを押したら隠す
+  setupTouchUI() {
+    const body = document.body;
+    const fine = matchMedia('(any-pointer: fine)').matches;
+    const touchable = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window;
+    body.classList.toggle('touch-ui', touchable && !fine);
+    addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') body.classList.add('touch-ui'); }, true);
+    addEventListener('keydown', () => body.classList.remove('touch-ui'), true);
+  }
+
   bindTouch(root) {
+    this.setupTouchUI();
     root.querySelectorAll('[data-touch]').forEach((el) => {
       const k = el.dataset.touch;
       const on = (e) => { e.preventDefault(); this.touch[k] = true; if (k === 'up') this.pressed.add('TouchStart'); };

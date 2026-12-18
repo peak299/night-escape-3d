@@ -114,15 +114,14 @@
   #pause { display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); font-size: 54px; font-weight: 900; font-style: italic; letter-spacing: .3em; text-shadow: 0 0 20px var(--cyan); }
   #mute { position: fixed; right: 14px; bottom: 170px; z-index: 5; padding: 4px 8px; font-size: 12px; color: #fff; background: rgba(20,10,40,.5); border: 1px solid rgba(255,255,255,.2); border-radius: 4px; cursor: pointer; font-family: inherit; }
 
-  /* ---------- タッチ操作（スマホ） ---------- */
+  /* ---------- タッチ操作（スマホ・タブレット）：body に touch-ui が付いたときだけ（src/input.js が判定） ---------- */
   #touch { display: none; }
-  @media (pointer: coarse) {
-    #touch { display: block; position: fixed; inset: auto 0 0 0; height: 40vh; z-index: 4; pointer-events: none; }
-    #touch .tb { position: absolute; bottom: 24px; width: 74px; height: 74px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(30,10,60,.35);
-      display: flex; align-items: center; justify-content: center; font-size: 26px; pointer-events: auto; touch-action: none; }
-    #hud .br { transform: scale(.75); transform-origin: right bottom; bottom: 120px; }
-    #hud .bl { bottom: 120px; }
-  }
+  body.touch-ui #touch { display: block; position: fixed; inset: auto 0 0 0; height: 40vh; z-index: 4; pointer-events: none; }
+  body.touch-ui #tune-tip { display: none; }
+  body.touch-ui #touch .tb { position: absolute; bottom: 24px; width: 74px; height: 74px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(30,10,60,.35);
+    display: flex; align-items: center; justify-content: center; font-size: 26px; pointer-events: auto; touch-action: none; }
+  body.touch-ui #hud .br { transform: scale(.75); transform-origin: right bottom; bottom: 120px; }
+  body.touch-ui #hud .bl { bottom: 120px; }
 </style>
 </head>
 <body>

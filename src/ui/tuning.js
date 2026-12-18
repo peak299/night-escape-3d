@@ -33,7 +33,7 @@ const CSS = `
 #tune button:hover { background: rgba(255, 63, 180, .35); }
 #tune .msg { margin-top: 6px; min-height: 14px; color: #7dff9a; font-size: 11px; }
 #tune textarea { width: 100%; height: 90px; margin-top: 6px; font: 11px monospace; color: #fff; background: #000; border: 1px solid #555; display: none; }
-#tune-tip { position: fixed; left: 16px; bottom: 150px; font-size: 11px; opacity: .45; pointer-events: none; z-index: 5; text-shadow: 0 0 6px #000; }
+#tune-tip { margin-bottom: 8px; font-size: 11px; opacity: .5; text-shadow: 0 0 6px #000; }
 `;
 
 const fmt = (v, step) => {
@@ -61,7 +61,9 @@ export class TuningPanel {
     const tip = document.createElement('div');
     tip.id = 'tune-tip';
     tip.textContent = 'T：操作の調整';
-    document.body.appendChild(tip);
+    // HUD の左下（HULL・NITRO の上）に、同じ流れの中で置く（重ならない）
+    const bl = document.querySelector('#hud .bl');
+    if (bl) bl.prepend(tip); else document.body.appendChild(tip);
     this.el = el;
     this.rows = {};
     const rowsEl = el.querySelector('.rows');

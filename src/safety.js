@@ -48,7 +48,7 @@ function ensureBox() {
   if (box) return box;
   box = document.createElement('div');
   box.id = 'gfx-note';
-  box.style.cssText = 'position:fixed;right:8px;bottom:170px;max-width:min(420px,60vw);padding:6px 10px;font:12px/1.5 system-ui,sans-serif;color:#ffd;background:rgba(20,5,30,.78);border:1px solid rgba(255,200,80,.6);border-radius:4px;z-index:60;pointer-events:none;white-space:pre-wrap;display:none';
+  box.style.cssText = 'position:fixed;right:8px;bottom:205px;max-width:min(420px,60vw);padding:6px 10px;font:12px/1.5 system-ui,sans-serif;color:#ffd;background:rgba(20,5,30,.78);border:1px solid rgba(255,200,80,.6);border-radius:4px;z-index:60;pointer-events:none;white-space:pre-wrap;display:none';
   document.body.appendChild(box);
   return box;
 }
