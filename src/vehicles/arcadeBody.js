@@ -21,6 +21,7 @@ const DEG = Math.PI / 180;
 export const ARCADE = {
   // ── ハンドル ──
   turnRate: 2.1, // ハンドルの効き：フルに切ったとき、1 秒あたり何ラジアン向きが変わるか（2.1 ≒ 120 度/秒）
+  gripTurn: 0.9, // ふだん（ドリフトしていないとき）の曲がりやすさの倍率。1 で turnRate のまま。ドリフト中の曲がり方には影響しない
   highSpeedTurn: 0.62, // 高速（216 km/h）でのハンドルの効きの割合。1 なら速度で弱まらない。小さいほど高速で曲がりにくい
   steerRate: 7, // ハンドルを切る速さ。大きいほどキーを押した瞬間にフルに切れる
   steerReturnRate: 10, // ハンドルを戻す速さ
@@ -49,6 +50,7 @@ export const ARCADE = {
 // 調整パネルに出す項目（名前・範囲・刻み・説明）
 export const ARCADE_UI = [
   { key: 'turnRate', label: 'ハンドルの効き', min: 1, max: 4, step: 0.05, hint: '大きいほどよく曲がる' },
+  { key: 'gripTurn', label: 'ふだんの曲がりやすさ', min: 0.5, max: 1.3, step: 0.01, hint: 'ドリフトしていないときだけ。ドリフト中は変わらない' },
   { key: 'highSpeedTurn', label: '高速での効き', min: 0.3, max: 1, step: 0.01, hint: '1 で速度に関係なく同じ' },
   { key: 'steerRate', label: 'ハンドルの反応', min: 2, max: 20, step: 0.5, hint: '大きいほど切った瞬間に効く' },
   { key: 'grip', label: 'グリップ', min: 4, max: 30, step: 0.5, hint: '大きいほどすべらない' },
@@ -171,7 +173,8 @@ export class ArcadeBody {
     const hi = clamp((speed - 15) / 45, 0, 1);
     const turn = T.turnRate * low * (1 + (T.highSpeedTurn - 1) * hi);
     const dir = forward ? 1 : -1; // バックのときは実際の車と同じく向きの回り方が逆になる
-    let targetYaw = -steer * turn * dir * (1 + (T.driftTurnBoost - 1) * d);
+    // ふだん（d = 0）は gripTurn 倍、ドリフト中（d = 1）は driftTurnBoost 倍。その間はなめらかにつなぐ
+    let targetYaw = -steer * turn * dir * (T.gripTurn + (T.driftTurnBoost - T.gripTurn) * d);
     // すべり角（進む向きから見た車の向きのずれ）
     const velAng = Math.atan2(this.vx, this.vz);
     let beta = speed > 1 && forward ? wrapAngle(h - velAng) : 0;
