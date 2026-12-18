@@ -1,6 +1,10 @@
 // 追従カメラ：速度で距離・FOV が変わり、速度と衝撃で揺れる
-import { clamp, damp, dampAngle } from './util.js';
+// 2026-12-18（カメラワーク）：ドリフト中に少し遅れて回り込む・カーブの先読み・ロータリーで高く広く・
+//   パトカーに追いつかれそうなときは後ろ寄りに・ニトロで引く・スローモーションで寄る。
+//   どれも「なめらかに少しだけ」動かす（酔いにくさを優先）。揺れの強さ（CAMERA_SHAKE）は変えていない。
+import { clamp, damp, dampAngle, wrapAngle } from './util.js';
 import { solidAt } from './game/collision.js';
+import { RING } from './world/map.js';
 
 // ════════════════════════════════════════════════════════════════
 //  画面揺れの調整用の数値（大きいほど揺れが強い。0 にするとその揺れは無くなる）
@@ -17,6 +21,30 @@ export const CAMERA_SHAKE = {
   roll: 0.15, // 揺れに合わせて画面が傾く量。以前は 0.3。大きいと酔いやすい
 };
 
+// ════════════════════════════════════════════════════════════════
+//  カメラワークの調整用の数値（2026-12-18）
+// ════════════════════════════════════════════════════════════════
+export const CAMERA_WORK = {
+  fovBase: 60, // 止まっているときの視野角（度）
+  fovSpeed: 0.26, // 速さ 1 m/秒あたり広げる角度（最高 80 m/秒まで）→ 最高速で約 +21°
+  fovNitro: 11, // ニトロ中にさらに広げる角度
+  nitroPull: 1.5, // ニトロ中にカメラを後ろへ引く距離（m）
+  driftLag: 2.0, // ドリフト中、カメラが車の向きに追いつく速さを下げる量（大きいほど遅れて回り込む）
+  driftBlend: 0.3, // ドリフト中、カメラの向きを進む向き（流れる向き）へ寄せる割合の増分
+  lookAhead: 0.32, // カーブで先を見る時間（秒）：曲がっている速さ × この時間だけ、見る向きを曲がる側へずらす
+  lookAheadMax: 0.3, // 先読みでずらす角度の上限（ラジアン、約 17°）
+  ringUp: 1.1, // ロータリーで高くする量（m）
+  ringBack: 1.3, // ロータリーで後ろへ引く量（m）
+  ringFov: 4, // ロータリーで広げる角度
+  threatBack: 1.8, // パトカーが後ろに迫ったとき、後ろへ引く量（m）。後ろの車が画面に入りやすくなる
+  threatUp: 0.35, // そのとき高くする量（m）
+  threatSwing: 0.18, // そのとき、パトカーのいる側へカメラを回す角度（ラジアン、約 10°）
+  threatFov: 4, // そのとき広げる角度
+  slowCloser: 0.2, // スローの間、カメラが車に寄る割合（0.2 = 2 割近く）
+  slowFov: -6, // スローの間に変える視野角（マイナス＝少しズーム）
+  slowSwing: 0.14, // スローの間、横へ回り込む角度（ラジアン）
+};
+
 export class ChaseCamera {
   constructor(camera) {
     this.camera = camera;
@@ -25,6 +53,7 @@ export class ChaseCamera {
     this.fov = 62;
     this.orbit = 0;
     this.t = 0;
+    this.look = 0; this.nitroK = 0; this.ringK = 0; this.threatK = 0; this.threatSide = 0; this.slowK = 0; this.slowSide = 1; this.driftK = 0;
   }
 
   snap(car) {
@@ -32,6 +61,7 @@ export class ChaseCamera {
     this.x = car.x - Math.sin(this.yaw) * 7;
     this.z = car.z - Math.cos(this.yaw) * 7;
     this.y = 2.6;
+    this.look = 0; this.nitroK = 0; this.ringK = 0; this.threatK = 0; this.slowK = 0; this.driftK = 0;
   }
 
   updateTitle(dt, car) {
@@ -47,29 +77,52 @@ export class ChaseCamera {
     this.snap(car);
   }
 
+  // opts：nitro（ニトロ中か）、shake（衝撃の強さ）、slow（スローの強さ 0〜1）、threat（パトカーが迫っている度合い 0〜1）、threatSide（その向き：-1 左〜1 右）
   update(dt, car, opts) {
     this.t += dt;
+    const W = CAMERA_WORK;
     const speed = car.speed;
     const velAng = speed > 6 ? Math.atan2(car.vx, car.vz) : car.heading;
-    const target = car.heading + Math.atan2(Math.sin(velAng - car.heading), Math.cos(velAng - car.heading)) * 0.4;
-    this.yaw = dampAngle(this.yaw, car.vF < -2 ? car.heading : target, 4.5, dt);
+    const slipA = wrapAngle(velAng - car.heading);
+    // ドリフト中：進む向き（流れる向き）へ多めに寄せ、追いつく速さを下げる → 少し遅れて回り込む
+    this.driftK = damp(this.driftK, clamp(car.drift || 0, 0, 1) * clamp((speed - 12) / 15, 0, 1), 2.2, dt);
+    const target = car.heading + slipA * (0.4 + W.driftBlend * this.driftK);
+    this.yaw = dampAngle(this.yaw, car.vF < -2 ? car.heading : target, 4.5 - W.driftLag * this.driftK, dt);
+    // カーブの先読み：進む向きが曲がっている速さから、少し先の向きを見る
+    const turn = car.pathRate !== undefined ? car.pathRate : car.yawRate;
+    const la = clamp(turn * W.lookAhead, -W.lookAheadMax, W.lookAheadMax) * clamp((speed - 5) / 20, 0, 1);
+    this.look = damp(this.look, car.vF < -2 ? 0 : la, 2.5, dt);
+    // ロータリー：輪の中・まわりにいる間
+    const dr = Math.hypot(car.x - RING.x, car.z - RING.z);
+    this.ringK = damp(this.ringK, dr < RING.outer + 14 ? 1 : 0, 1.6, dt);
+    // パトカーが後ろに迫っている
+    this.threatK = damp(this.threatK, clamp(opts.threat || 0, 0, 1), 1.8, dt);
+    this.threatSide = damp(this.threatSide, clamp(opts.threatSide || 0, -1, 1), 1.5, dt);
+    // スロー：入りは速め、戻りはなめらかに
+    const sl = clamp(opts.slow || 0, 0, 1);
+    this.slowK = damp(this.slowK, sl, sl > this.slowK ? 7 : 3.5, dt);
+    if (sl > 0.5 && Math.abs(slipA) > 0.05) this.slowSide = Math.sign(slipA);
     const nitro = opts.nitro ? 1 : 0;
-    const dist = 6.6 + speed * 0.03 + nitro * 1.0;
-    const height = 2.3 + speed * 0.01;
-    let tx = car.x - Math.sin(this.yaw) * dist;
-    let tz = car.z - Math.cos(this.yaw) * dist;
+    this.nitroK = damp(this.nitroK, nitro, 3, dt);
+
+    let dist = 6.6 + speed * 0.03 + this.nitroK * W.nitroPull + this.ringK * W.ringBack + this.threatK * W.threatBack;
+    dist *= 1 - W.slowCloser * this.slowK;
+    const height = 2.3 + speed * 0.01 + this.ringK * W.ringUp + this.threatK * W.threatUp - this.slowK * 0.25;
+    const camYaw = this.yaw + this.threatSide * this.threatK * W.threatSwing + this.slowSide * this.slowK * W.slowSwing;
+    let tx = car.x - Math.sin(camYaw) * dist;
+    let tz = car.z - Math.cos(camYaw) * dist;
     // カメラがビルにめり込まないように
     for (let k = 1; k <= 6 && solidAt(tx, tz, 0.6); k++) {
       const f = 1 - k * 0.13;
-      tx = car.x - Math.sin(this.yaw) * dist * f;
-      tz = car.z - Math.cos(this.yaw) * dist * f;
+      tx = car.x - Math.sin(camYaw) * dist * f;
+      tz = car.z - Math.cos(camYaw) * dist * f;
     }
     const kpos = 9;
     this.x = damp(this.x, tx, kpos, dt);
     this.z = damp(this.z, tz, kpos, dt);
     this.y = damp(this.y, height, 4, dt);
 
-    // 揺れ：速度による細かい振動 + 衝撃
+    // 揺れ：速度による細かい振動 + 衝撃（2026-12-17 に半減した強さのまま）
     const S = CAMERA_SHAKE;
     const sp = clamp((speed - S.speedStart) / Math.max(1, S.speedFull - S.speedStart), 0, 1);
     const a = sp * S.speed + nitro * S.nitro + Math.min(opts.shake, S.impactMax) * S.impact;
@@ -78,10 +131,11 @@ export class ChaseCamera {
     const sy = (Math.sin(t * 41.3) + Math.sin(t * 29.1) * 0.5) * a;
     const cam = this.camera;
     cam.position.set(this.x + sx, this.y + sy, this.z);
-    cam.lookAt(car.x + Math.sin(this.yaw) * 5, 1.0, car.z + Math.cos(this.yaw) * 5);
+    const lookYaw = this.yaw + this.look;
+    cam.lookAt(car.x + Math.sin(lookYaw) * 5, 1.0, car.z + Math.cos(lookYaw) * 5);
     cam.rotateZ(-car.yawRate * 0.02 * clamp(speed / 40, 0, 1) + sx * CAMERA_SHAKE.roll);
 
-    const targetFov = 60 + clamp(speed, 0, 80) * 0.26 + nitro * 9;
+    const targetFov = W.fovBase + clamp(speed, 0, 80) * W.fovSpeed + this.nitroK * W.fovNitro + this.ringK * W.ringFov + this.threatK * W.threatFov + this.slowK * W.slowFov;
     this.fov = damp(this.fov, targetFov, 3, dt);
     cam.fov = this.fov;
     cam.updateProjectionMatrix();

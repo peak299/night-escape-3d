@@ -171,6 +171,22 @@ function autoQuality(dt) {
   }
 }
 
+// パトカーが後ろから迫っている度合い（0〜1）と、その向き（-1 左〜1 右）。カメラを少し後ろ寄りにして、迫ってくる感じを出す
+function pursuitThreat(B) {
+  let threat = 0, side = 0;
+  if (game.state !== 'playing') return { threat, threatSide: side };
+  const fx = Math.sin(B.heading), fz = Math.cos(B.heading);
+  for (const u of game.police.units) {
+    if (u.parked) continue;
+    const dx = u.body.x - B.x, dz = u.body.z - B.z, d = Math.hypot(dx, dz);
+    if (d > 32 || dx * fx + dz * fz > 2) continue; // 後ろ（と真横）だけ
+    const closing = (dx * (B.vx - u.body.vx) + dz * (B.vz - u.body.vz)) / Math.max(1, d) > -1; // 離れていっていない
+    const k = Math.min(1, Math.max(0, (32 - d) / 20)) * (closing ? 1 : 0.5);
+    if (k > threat) { threat = k; side = Math.sign(dz * fx - dx * fz) || 0; } // 正 = 右
+  }
+  return { threat, threatSide: side };
+}
+
 let last = performance.now();
 let elapsed = 0;
 function frame(now) {
@@ -196,7 +212,7 @@ function frame(now) {
   game.update(rawDt, realDt);
   const B = game.player.body;
   if (game.state === 'title') chase.updateTitle(rawDt, B);
-  else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake });
+  else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake, ...pursuitThreat(B) });
 
   speedLines.update(rawDt, game.state === 'playing' ? B.speed : 0, game.player.nitroOn);
   city.update(B.x, B.z, rawDt);
