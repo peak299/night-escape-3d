@@ -6,9 +6,12 @@
 //  ・中央 (0,0) にロータリー（中の島に巨大な塔）。ドリフトで回れるよう、走る輪の中心半径 32m・幅 20m
 //  ・東京地区の街区には細い路地（幅 7m）を不規則に入れる
 //  ・南は埠頭（コンテナ置き場・岸壁・クレーン・桟橋）。まわりは海
+//  ・3 段階目（街の自由さ）：開けた場所（公園・石畳の広場・神社・市場・空き地・駐車場。areas.js）、斜め・行き止まり・曲がりくねり・階段の路地、
+//    新しい高層ビル（足元に小さな広場）と古い低層の街並みの混在、地区の境目（西はゆるやかに混ざる・東は急に切り替わる）
 //
 // 座標：x = 東、z = 南（three.js のワールド座標そのまま）。単位はメートル。
 import { mulberry32, hash2 } from '../util.js';
+import { makeArea, AREA_PLANS, NEW_CELLS, OLD_CELLS, LANE_CELLS, circlePoly, orect } from './areas.js';
 
 export const SIDEWALK = 3;
 export const LAND = { x0: -640, x1: 640, z0: -640, z1: 640 };
@@ -113,12 +116,13 @@ function subtractDisk(poly, cx, cz, r) {
   return out.length >= 3 ? out : null;
 }
 // 斜めの大通り・ロータリーで多角形を切る（inset は道路の縁からさらに離す距離）
-function cutPiece(poly, inset) {
+function cutPiece(poly, inset, lanes = null) {
   let pieces = [poly];
-  for (const D of DIAGONALS) {
+  for (const D of lanes && lanes.length ? DIAGONALS.concat(lanes) : DIAGONALS) {
     const nx = D.dz, nz = -D.dx; // 道路の向きに直角
     const c0 = nx * D.px + nz * D.pz;
-    const half = ROAD_KIND.diagonal.width / 2 + inset;
+    // 斜めの路地（lane）は、建物の敷地では 0.6m、歩道の板では 0m だけ離す。大通りは今までどおり
+    const half = D.width ? D.width / 2 + (inset > 0 ? D.laneInset : 0) : ROAD_KIND.diagonal.width / 2 + inset;
     const next = [];
     for (const p of pieces) {
       let mn = Infinity, mx = -Infinity;
@@ -132,6 +136,23 @@ function cutPiece(poly, inset) {
   const out = [];
   for (const p of pieces) { const q = subtractDisk(p, RING.x, RING.z, RING.outer + inset); if (q) out.push(q); }
   return out;
+}
+// 長方形 r から、長方形 g を抜く（残りは最大 4 つの長方形。g に面した辺は cutInset だけ建物を離す）
+function subtractRect(r, g, cutInset) {
+  const ox0 = Math.max(r.x0, g.x0), ox1 = Math.min(r.x1, g.x1), oz0 = Math.max(r.z0, g.z0), oz1 = Math.min(r.z1, g.z1);
+  if (ox0 >= ox1 - 0.01 || oz0 >= oz1 - 0.01) return [r];
+  const out = [], I = r.inset;
+  const west = ox0 > r.x0 + 0.01, east = ox1 < r.x1 - 0.01;
+  if (west) out.push({ x0: r.x0, z0: r.z0, x1: ox0, z1: r.z1, inset: [I[0], I[1], cutInset, I[3]] });
+  if (east) out.push({ x0: ox1, z0: r.z0, x1: r.x1, z1: r.z1, inset: [cutInset, I[1], I[2], I[3]] });
+  if (oz0 > r.z0 + 0.01) out.push({ x0: ox0, z0: r.z0, x1: ox1, z1: oz0, inset: [west ? 0.1 : I[0], I[1], east ? 0.1 : I[2], cutInset] });
+  if (oz1 < r.z1 - 0.01) out.push({ x0: ox0, z0: oz1, x1: ox1, z1: r.z1, inset: [west ? 0.1 : I[0], cutInset, east ? 0.1 : I[2], I[3]] });
+  return out;
+}
+function polyCentroid(p) {
+  let sx = 0, sz = 0;
+  for (const q of p) { sx += q[0]; sz += q[1]; }
+  return [sx / p.length, sz / p.length];
 }
 function noise2(x, z, scale, seed) {
   const fx = x / scale, fz = z / scale, ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz;
@@ -150,6 +171,17 @@ export function districtAt(x, z) {
   if (x > 250 + n * 70 && z > -260 + n * 80) return 'warehouse';
   return 'residential';
 }
+// 地区の境目：建物の見た目（高さ・外壁・看板）を決める地区。西側（東京地区のまわり）は、境目から 90m ほどの幅で隣の地区が乱数で混ざる＝ゆるやかに変わる。
+// 東側（繁華街とレンガの住宅地、住宅地と倉庫街）と、倉庫街・埠頭は混ぜない＝急に切り替わる。間は x = 120 → -60 でなめらかに混ざり方を強める
+export function softDistrict(x, z, rng) {
+  const base = districtAt(x, z);
+  if (base === 'warehouse' || base === 'harbor') return base;
+  const t = Math.min(1, Math.max(0, (120 - x) / 180));
+  const spread = 90 * t * t * (3 - 2 * t);
+  if (spread < 8) return base;
+  const d = districtAt(x + (rng() - 0.5) * 2 * spread, z + (rng() - 0.5) * 2 * spread);
+  return d === 'warehouse' || d === 'harbor' ? base : d;
+}
 export const DISTRICT_LABEL = { downtown: '繁華街', tokyo: '東京地区', residential: '住宅地', warehouse: '倉庫街', harbor: '埠頭' };
 
 export class CityMap {
@@ -163,8 +195,11 @@ export class CityMap {
     this.yards = []; // コンテナ置き場
     this.containers = []; // コンテナの山（敷地・段数・色）
     this.cranes = []; // 岸壁のクレーン
+    this.areas = []; // 開けた場所（公園・広場・神社・市場・空き地・駐車場・小さな広場・遊歩道）。areas.js
+    this.laneList = []; // 斜め・行き止まり・曲がりくねり・階段の路地の中心線（見た目の飾り用）
     this.buildRoads();
     this.buildBlocks();
+    this.buildPromenades();
     this.buildHarbor();
     this.buildWater();
     this.indexObstacles();
@@ -178,7 +213,13 @@ export class CityMap {
     const R = (ax, az, bx, bz, kind) => ({ ax, az, bx, bz, kind, width: ROAD_KIND[kind].width });
     const segs = [];
     for (const x of AVENUES) segs.push(R(x, -PERIM, x, QUAY_Z, 'avenue'));
-    for (const z of STREETS) segs.push(R(-PERIM, z, PERIM, z, 'street'));
+    // 通り（東西）。広場（areas.js の closeStreet）になる区間は、歩行者天国にして道路から外す
+    for (const z of STREETS) {
+      const cl = AREA_PLANS.filter((p) => p.closeStreet && p.closeStreet.z === z).map((p) => p.closeStreet).sort((p, q) => p.a - q.a);
+      let x = -PERIM;
+      for (const c of cl) { segs.push(R(x, z, c.a, z, 'street')); x = c.b; }
+      segs.push(R(x, z, PERIM, z, 'street'));
+    }
     segs.push(R(-PERIM, -PERIM, PERIM, -PERIM, 'perimeter'));
     segs.push(R(-PERIM, -PERIM, -PERIM, QUAY_Z, 'perimeter'));
     segs.push(R(PERIM, -PERIM, PERIM, QUAY_Z, 'perimeter'));
@@ -197,38 +238,79 @@ export class CityMap {
     this.segs = segs;
   }
 
-  // ── 街区：碁盤の目のマス → 路地で分ける（東京）→ 斜めの道・ロータリーで切る ──
+  // ── 街区：碁盤の目のマス → 開けた場所を抜く → 路地で分ける → 斜めの道・ロータリーで切る ──
   buildBlocks() {
     const xs = [{ c: -PERIM, w: ROAD_KIND.perimeter.width }, ...AVENUES.map((c) => ({ c, w: ROAD_KIND.avenue.width })), { c: PERIM, w: ROAD_KIND.perimeter.width }];
     const zs = [{ c: -PERIM, w: ROAD_KIND.perimeter.width }, ...STREETS.map((c) => ({ c, w: ROAD_KIND.street.width })), { c: HARBOR_Z, w: ROAD_KIND.harbor.width }];
+    const planByCell = new Map();
+    for (const pl of AREA_PLANS) for (const [i, j] of pl.cells) planByCell.set(i + ',' + j, pl);
+    const madeAreas = new Set();
     let lotId = 0;
     for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < zs.length - 1; j++) {
       const x0 = xs[i].c + xs[i].w / 2, x1 = xs[i + 1].c - xs[i + 1].w / 2;
       const z0 = zs[j].c + zs[j].w / 2, z1 = zs[j + 1].c - zs[j + 1].w / 2;
       const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
       const district = districtAt(cx, cz);
+      const key = i + ',' + j;
       const rng = mulberry32(hash2(i * 7 + 3, j * 13 + 5) ^ this.seed);
       // 敷地の長方形と、4 辺それぞれの「建物を下げる距離」（通り側は歩道 3m、路地側は 0.6m）
       let rects = [{ x0, z0, x1, z1, inset: [SIDEWALK, SIDEWALK, SIDEWALK, SIDEWALK] }]; // [西, 北, 東, 南]
-      if (district === 'tokyo' && x1 - x0 > 50) rects = this.alleySplit(rects[0], rng);
+      let era = null, lanes = null, recipe = null;
+      const plan = planByCell.get(key);
+      if (plan) {
+        // 開けた場所：マス（または広場の長方形）を抜く。残りの帯には古い建物が広場に向かって建つ
+        const ar = plan.rect || [x0, z0, x1, z1];
+        if (!madeAreas.has(plan.id)) { madeAreas.add(plan.id); this.addArea(makeArea(plan, ar, hash2(plan.id.length * 131, ar[0] | 0) ^ this.seed), district); }
+        rects = subtractRect(rects[0], { x0: ar[0], z0: ar[1], x1: ar[2], z1: ar[3] }, 1.0);
+        era = 'old';
+      } else if (district !== 'harbor' && district !== 'warehouse') {
+        // 新旧の混在：高層ビルのマス（足元に小さな広場）／古い低層の街並みのマス
+        const h = ((hash2(i * 53 + 7, j * 97 + 11) ^ this.seed) >>> 0) % 1000;
+        if (NEW_CELLS[key]) era = 'new';
+        else if (OLD_CELLS.has(key)) era = 'old';
+        else if (district === 'downtown' && h < 160) era = 'old';
+        else if (district !== 'downtown' && h < 55) era = 'new';
+        if (era === 'new') {
+          // 斜めの大通り・ロータリーで切られるマスには広場を作らない
+          const whole = cutPiece(rectPoly(x0, z0, x1, z1), 0);
+          if (whole.length !== 1 || polyArea(whole[0]) < 0.995 * (x1 - x0) * (z1 - z0)) era = 'old';
+        }
+        if (era === 'new') {
+          const side = NEW_CELLS[key] || 'SENW'[h % 4];
+          const depth = side === 'N' || side === 'S' ? 17 : 24;
+          const cr = side === 'N' ? [x0, z0, x1, z0 + depth] : side === 'S' ? [x0, z1 - depth, x1, z1] : side === 'W' ? [x0, z0, x0 + depth, z1] : [x1 - depth, z0, x1, z1];
+          this.addArea(makeArea({ id: 'court-' + key, kind: 'court', name: '高層ビルの足元の広場' }, cr, hash2(i * 17, j * 31) ^ this.seed), district);
+          rects = subtractRect(rects[0], { x0: cr[0], z0: cr[1], x1: cr[2], z1: cr[3] }, 1.2);
+        }
+        // 路地の型（東京地区は乱数で決める。指定したマスは型を決めてある）
+        recipe = LANE_CELLS[key] || (district === 'tokyo' && x1 - x0 > 50 && era !== 'new' ? 'cross' : null);
+        if (era === 'new') recipe = null;
+        if (recipe === 'cross') rects = this.alleySplit(rects[0], rng);
+        else if (recipe) { const r = this.laneRecipe(recipe, rects, rng, x0, z0, x1, z1); rects = r.rects; lanes = r.lanes; }
+      }
       for (const r of rects) {
         // 歩道の板
-        for (const p of cutPiece(rectPoly(r.x0, r.z0, r.x1, r.z1), 0)) this.blocks.push({ poly: p, district });
+        for (const p of cutPiece(rectPoly(r.x0, r.z0, r.x1, r.z1), 0, lanes)) this.blocks.push({ poly: p, district });
         // 建物の敷地：内側へ下げた長方形を区画に分け、斜めの道・ロータリーで切る
         const bx0 = r.x0 + r.inset[0], bz0 = r.z0 + r.inset[1], bx1 = r.x1 - r.inset[2], bz1 = r.z1 - r.inset[3];
         if (bx1 - bx0 < 4 || bz1 - bz0 < 4) continue;
         const cells = [];
-        const minSize = { tokyo: 9, residential: 8, downtown: 20, warehouse: 26, harbor: 30 }[district];
-        splitLots(rng, bx0, bz0, bx1, bz1, 0, cells, minSize, district);
-        const gap = district === 'tokyo' ? 0.3 : district === 'residential' ? 0.15 : 0.6;
+        let minSize = { tokyo: 9, residential: 8, downtown: 20, warehouse: 26, harbor: 30 }[district];
+        if (era === 'old') minSize = Math.min(minSize, 10);
+        if (era === 'new') cells.push([bx0, bz0, bx1, bz1]);
+        else splitLots(rng, bx0, bz0, bx1, bz1, 0, cells, minSize, era === 'old' && district === 'downtown' ? 'tokyo' : district);
+        const gap = district === 'tokyo' || era === 'old' ? 0.3 : district === 'residential' ? 0.15 : 0.6;
         for (const [lx0, lz0, lx1, lz1] of cells) {
-          for (const p of cutPiece(rectPoly(lx0 + gap / 2, lz0 + gap / 2, lx1 - gap / 2, lz1 - gap / 2), SIDEWALK)) {
+          for (const p of cutPiece(rectPoly(lx0 + gap / 2, lz0 + gap / 2, lx1 - gap / 2, lz1 - gap / 2), SIDEWALK, lanes)) {
             const a = polyArea(p);
             if (a < 30 || a / polyPerim(p) < 1.7) continue; // 小さすぎる・細すぎる敷地は広場（歩道のまま）にする
-            const lot = { id: lotId++, poly: p, district, area: a, seed: hash2(lotId * 31, i * 977 + j) };
-            // 一部は駐車場・小さな公園にする（ビルの代わり）
+            const [pcx, pcz] = polyCentroid(p);
+            const lr = mulberry32(hash2(lotId * 31 + 5, i * 977 + j));
+            const lot = { id: lotId++, poly: p, district: era ? district : softDistrict(pcx, pcz, lr), area: a, seed: hash2(lotId * 31, i * 977 + j), era, cell: key };
+            // 一部は駐車場・小さな公園にする（ビルの代わり）。新しい高層ビルのマスと広場の帯は建物だけ
             const rr = rng();
-            if (district !== 'downtown' && district !== 'tokyo' && a > 200 && a < 900 && rr < 0.07) lot.kind = 'parking';
+            if (era) lot.kind = 'building';
+            else if (district !== 'downtown' && district !== 'tokyo' && a > 200 && a < 900 && rr < 0.07) lot.kind = 'parking';
             else if (district !== 'warehouse' && district !== 'harbor' && a > 150 && a < 1200 && rr > 0.965) lot.kind = 'park';
             else lot.kind = 'building';
             this.lots.push(lot);
@@ -244,12 +326,33 @@ export class CityMap {
     this.blocks.push({ poly: rectPoly(e, -e, LAND.x1, QUAY_Z - 12), district: 'warehouse', promenade: true });
   }
 
+  // 開けた場所を登録する（歩道の板の代わりに地面を張る。当たり判定の多角形を足す）
+  addArea(a, district) {
+    a.index = this.areas.length;
+    a.district = district;
+    this.areas.push(a);
+    if (a.kind !== 'promenade') this.blocks.push({ poly: rectPoly(...a.rect), district, open: true, area: a.id });
+    for (const o of a.obstacles) this.obstacles.push({ poly: o.poly, kind: o.kind, area: a.id });
+  }
+
+  // 海沿いの遊歩道：ベンチと街灯（北・西・東の帯）
+  buildPromenades() {
+    const e = PERIM + ROAD_KIND.perimeter.width / 2, L = LAND;
+    const list = [
+      { id: 'prom-n', rect: [L.x0 + 20, L.z0, L.x1 - 20, -e], along: 'x', seaDir: -1 },
+      { id: 'prom-w', rect: [L.x0, -e + 20, -e, QUAY_Z - 40], along: 'z', seaDir: -1 },
+      { id: 'prom-e', rect: [e, -e + 20, L.x1, QUAY_Z - 40], along: 'z', seaDir: 1 },
+    ];
+    for (const p of list) this.addArea(makeArea({ id: p.id, kind: 'promenade', name: '海沿いの遊歩道', along: p.along, seaDir: p.seaDir }, p.rect, hash2(p.id.length, 77) ^ this.seed), 'residential');
+  }
+
   // 東京地区の街区を、幅 7m の路地で 2〜4 つに分ける（隣の街区とそろえないので、不規則な路地になる）
   alleySplit(r, rng) {
     const W = ALLEY_WIDTH, A = 0.6, S = SIDEWALK;
     const out = [];
     const ax = r.x0 + 22 + rng() * (r.x1 - r.x0 - 44);
     this.alleys.push({ x0: ax - W / 2, z0: r.z0, x1: ax + W / 2, z1: r.z1, axis: 'z' });
+    this.laneList.push({ pts: [[ax, r.z0], [ax, r.z1]], width: W, kind: 'cross' });
     const halves = [
       { x0: r.x0, z0: r.z0, x1: ax - W / 2, z1: r.z1, inset: [S, S, A, S] },
       { x0: ax + W / 2, z0: r.z0, x1: r.x1, z1: r.z1, inset: [A, S, S, S] },
@@ -258,11 +361,52 @@ export class CityMap {
       if (h.x1 - h.x0 > 18 && h.z1 - h.z0 > 40 && rng() < 0.65) {
         const az = h.z0 + 16 + rng() * (h.z1 - h.z0 - 32);
         this.alleys.push({ x0: h.x0, z0: az - W / 2 + 0.5, x1: h.x1, z1: az + W / 2 - 0.5, axis: 'x' });
+        this.laneList.push({ pts: [[h.x0, az], [h.x1, az]], width: W - 1, kind: 'cross' });
         out.push({ x0: h.x0, z0: h.z0, x1: h.x1, z1: az - W / 2 + 0.5, inset: [h.inset[0], S, h.inset[2], A] });
         out.push({ x0: h.x0, z0: az + W / 2 - 0.5, x1: h.x1, z1: h.z1, inset: [h.inset[0], A, h.inset[2], S] });
       } else out.push(h);
     }
     return out;
+  }
+
+  // 不規則な路地：deadend 行き止まり／zigzag 曲がりくねり／stairs 階段の路地（奥が階段で車は入れない）／slant 斜め
+  // rects：今の建物の長方形の一覧。返す：{ rects, lanes（斜めの路地は敷地を切る半平面） }
+  laneRecipe(kind, rects, rng, x0, z0, x1, z1) {
+    const W = kind === 'zigzag' ? 6.4 : 6, S = SIDEWALK, A = 0.6;
+    const wd = x1 - x0, dp = z1 - z0;
+    const base = rects;
+    const sub = (list, g) => list.flatMap((r) => subtractRect(r, g, A));
+    if (kind === 'slant') {
+      const a = ((rng() < 0.5 ? -1 : 1) * (22 + rng() * 14) * Math.PI) / 180;
+      const lane = { px: (x0 + x1) / 2 + (rng() - 0.5) * 16, pz: (z0 + z1) / 2, dx: Math.sin(a), dz: Math.cos(a), width: 7, laneInset: A };
+      // 中心線を長方形の中に収める（見た目の飾り用）
+      const t = Math.min(dp / 2 / Math.abs(lane.dz), (wd / 2 - 1) / Math.max(1e-6, Math.abs(lane.dx)));
+      this.laneList.push({ pts: [[lane.px - lane.dx * t, lane.pz - lane.dz * t], [lane.px + lane.dx * t, lane.pz + lane.dz * t]], width: 7, kind: 'slant' });
+      return { rects: base, lanes: [lane] };
+    }
+    let list = base;
+    if (kind === 'zigzag') {
+      const ax1 = x0 + 18 + rng() * (wd - 36), J = (rng() < 0.5 ? -1 : 1) * (15 + rng() * 10);
+      const ax2 = Math.min(x1 - 14, Math.max(x0 + 14, ax1 + J)), zm = z0 + dp * (0.38 + rng() * 0.24);
+      const h = W / 2;
+      for (const g of [{ x0: ax1 - h, z0: z0 - 1, x1: ax1 + h, z1: zm + h }, { x0: Math.min(ax1, ax2) - h, z0: zm - h, x1: Math.max(ax1, ax2) + h, z1: zm + h }, { x0: ax2 - h, z0: zm - h, x1: ax2 + h, z1: z1 + 1 }]) list = sub(list, g);
+      this.laneList.push({ pts: [[ax1, z0], [ax1, zm], [ax2, zm], [ax2, z1]], width: W, kind: 'zigzag' });
+    } else {
+      // deadend / stairs：北か南の通りから入って、奥は行き止まり（建物でふさがれる）
+      const fromN = rng() < 0.5, ax = x0 + 20 + rng() * (wd - 40), depth = dp * (0.6 + rng() * 0.12);
+      const g = fromN ? { x0: ax - W / 2, z0: z0 - 1, x1: ax + W / 2, z1: z0 + depth } : { x0: ax - W / 2, z0: z1 - depth, x1: ax + W / 2, z1: z1 + 1 };
+      list = sub(list, g);
+      const zEnd = fromN ? z0 + depth : z1 - depth, zStart = fromN ? z0 : z1;
+      const lane = { pts: [[ax, zStart], [ax, zEnd]], width: W, kind, dead: true };
+      if (kind === 'stairs') {
+        // 奥の 9m が階段（上りの道。車は入れない）
+        const sdir = fromN ? 1 : -1, zs0 = zEnd - sdir * 9;
+        lane.stairs = { x: ax, z0: zs0, z1: zEnd, w: W - 0.6 };
+        this.obstacles.push({ poly: rectPoly(ax - W / 2, Math.min(zs0, zEnd), ax + W / 2, Math.max(zs0, zEnd)), kind: 'stairs' });
+      }
+      this.laneList.push(lane);
+    }
+    return { rects: list, lanes: null };
   }
 
   // ── 埠頭：コンテナ置き場（アベニューの間）・岸壁のクレーン ──
@@ -544,7 +688,7 @@ export class CityMap {
   buildRaster() {
     const { x0, z0, w, h } = GRID;
     const land = new Uint8Array(w * h);
-    const fill = (poly, v, only = null) => {
+    const fill = (poly, v, only = null, arr = land) => {
       let mnz = Infinity, mxz = -Infinity;
       for (const p of poly) { mnz = Math.min(mnz, p[1]); mxz = Math.max(mxz, p[1]); }
       const j0 = Math.max(0, Math.floor(mnz - z0)), j1 = Math.min(h - 1, Math.ceil(mxz - z0));
@@ -559,7 +703,7 @@ export class CityMap {
         xsI.sort((p, q) => p - q);
         for (let k = 0; k + 1 < xsI.length; k += 2) {
           const i0 = Math.max(0, Math.ceil(xsI[k] - x0 - 0.5)), i1 = Math.min(w - 1, Math.floor(xsI[k + 1] - x0 - 0.5));
-          for (let i = i0; i <= i1; i++) { const idx = j * w + i; if (only === null || land[idx] === only) land[idx] = v; }
+          for (let i = i0; i <= i1; i++) { const idx = j * w + i; if (only === null || arr[idx] === only) arr[idx] = v; }
         }
       }
     };
@@ -568,6 +712,10 @@ export class CityMap {
     for (const b of this.blocks) fill(b.poly, 2);
     for (const o of this.obstacles) if (o.kind !== 'water') fill(o.poly, 3);
     this.land = land;
+    // 開けた場所の地図（0 = 外、それ以外 = areas の番号 + 1）。警察が開けた場所で障害物をよけるかの判定と、ミニマップの色づけに使う
+    const open = new Uint8Array(w * h);
+    for (const a of this.areas) if (a.kind !== 'promenade') fill(rectPoly(...a.rect), a.index + 1, null, open);
+    this.open = open;
     // 建物・海からの距離（0.25m 単位、最大 63m）。2 回なめる距離変換（3-4 チャンファー）
     const D = new Uint16Array(w * h);
     const BIG = 60000;
@@ -593,6 +741,12 @@ export class CityMap {
     const i = Math.floor(x - GRID.x0), j = Math.floor(z - GRID.z0);
     if (i < 0 || j < 0 || i >= GRID.w || j >= GRID.h) return 0;
     return this.land[j * GRID.w + i];
+  }
+  // 開けた場所の番号（this.areas の添字）。無ければ -1
+  areaAt(x, z) {
+    const i = Math.floor(x - GRID.x0), j = Math.floor(z - GRID.z0);
+    if (i < 0 || j < 0 || i >= GRID.w || j >= GRID.h) return -1;
+    return this.open[j * GRID.w + i] - 1;
   }
   clearanceAt(x, z) {
     const i = Math.floor(x - GRID.x0), j = Math.floor(z - GRID.z0);

@@ -10,7 +10,8 @@ import { mulberry32, hash2 } from '../util.js';
 import { getMap, SIDEWALK, RING, LAND, PIERS, ALLEY_WIDTH, pointInPoly, districtAt } from './map.js';
 import { makeFacadeTextures, makeSignAtlas, WIN_U, WIN_V, FACADE_STYLES } from './textures.js';
 import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture, makeRoofTexture } from './detailTextures.js';
-import { makeAsphaltTextures, makeManholeTexture, makeFireEscapeTexture, makeBillboardAtlas, makeWaterNormal, makePlazaTexture } from './cityTextures.js';
+import { makeAsphaltTextures, makeManholeTexture, makeFireEscapeTexture, makeBillboardAtlas, makeWaterNormal, makePlazaTexture, makeCobbleTexture, makeGravelTexture } from './cityTextures.js';
+import { buildAreas } from './areaView.js';
 import { radialTexture } from '../vehicles/carModel.js';
 import { Props } from './props.js';
 import { createLandmark } from './landmark.js';
@@ -107,13 +108,15 @@ const LAMP_COL = { downtown: [2.6, 2.8, 3.2], tokyo: [3.2, 2.3, 1.2], residentia
 const MAT_OPTS = {
   sidewalk: { receive: true }, roof: { cast: true, receive: true }, plain: { cast: true, receive: true }, parking: { receive: true },
   lit: { glow: true }, decals: { order: 2 }, mark: {}, manhole: {}, grass: { receive: true }, wire: { noLow: true }, fire: { noLow: true },
+  cobble: { receive: true }, gravel: { receive: true }, pond: {},
+  deco: { glow: true, noLow: true, highOnly: true }, // 噴水の水柱など：「高」だけ
 };
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 // まとめた材質の中での色とテクスチャの場所（lit のテクスチャ：上半分 0.5〜1 が看板、0.25〜0.5 の帯に店の看板・ビジョン・庇）
 const ALIAS = {
   cornice: { to: 'plain', col: lin(0x34363d) }, metal: { to: 'plain', col: lin(0x2c2f36) }, curb: { to: 'plain', col: lin(0x6a6a70) },
   seawall: { to: 'plain', col: lin(0x3a3c42) }, paint: { to: 'plain', col: [0.5, 0.5, 0.5] }, tile: { to: 'plain', col: [0.13, 0.15, 0.2] },
-  hedge: { to: 'plain', col: lin(0x1c3320) },
+  hedge: { to: 'plain', col: lin(0x1c3320) }, asphalt: { to: 'plain', col: lin(0x1b1c21) },
   signs: { to: 'lit', col: [1.9, 1.9, 1.9], uv: (u) => [u[0], 0.5 + 0.5 * u[1], u[2], 0.5 + 0.5 * u[3]] },
   blade: { to: 'lit', col: [1.9, 1.9, 1.9], uv: (u) => [u[0], 0.5 + 0.5 * u[1], u[2], 0.5 + 0.5 * u[3]] },
   shop: { to: 'lit', col: [1.6, 1.6, 1.6], uv: (u) => [u[0] * 0.25, 0.25 + 0.25 * u[1], u[2] * 0.25, 0.25 + 0.25 * u[3]] },
@@ -170,8 +173,14 @@ export class City {
     M.wire = new THREE.MeshBasicMaterial({ color: 0x34323e, side: THREE.DoubleSide }); // 真っ黒だと夜空にまぎれるので、街の明かりで少し照らされた色
     const fe = makeFireEscapeTexture();
     M.fire = new THREE.MeshStandardMaterial({ map: fe, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.55, metalness: 0.4, emissive: 0x16110e });
+    // 石畳・砂利（広場・市場・神社・空き地）：頂点カラーで色を変えて、同じ絵を使い回す
+    const cob = makeCobbleTexture(), grv = makeGravelTexture();
+    M.cobble = new THREE.MeshStandardMaterial({ map: cob.map, roughnessMap: cob.roughness, vertexColors: true, roughness: 1, metalness: 0.05 });
+    M.gravel = new THREE.MeshStandardMaterial({ map: grv.map, roughnessMap: grv.roughness, vertexColors: true, roughness: 1, metalness: 0.02 });
+    // 噴水の水柱・水しぶき（足し算で光る。「高」だけ）
+    M.deco = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
     this.blinkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.1, 0.1) });
-    if (reflection) { reflection.patch(M.sidewalk, 0.35); reflection.patch(M.parking, 0.4); }
+    if (reflection) { reflection.patch(M.sidewalk, 0.35); reflection.patch(M.parking, 0.4); reflection.patch(M.cobble, 0.35); reflection.patch(M.gravel, 0.15); }
 
     // ── 地面（陸と桟橋のアスファルト）と海 ──
     const road = makeAsphaltTextures();
@@ -192,6 +201,7 @@ export class City {
     wn.repeat.set(120, 120);
     this.waterMat = new THREE.MeshStandardMaterial({ color: 0x060a14, roughness: 0.12, metalness: 0.6, normalMap: wn, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.4 });
     if (reflection) reflection.patch(this.waterMat, 0.9);
+    M.pond = this.waterMat; // 池・噴水・水たまりは海と同じ水の材質
     const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), this.waterMat);
     water.position.y = -1.3;
     scene.add(water);
@@ -207,13 +217,14 @@ export class City {
     this.buildStreets();
     this.buildHarbor();
     this.buildShore();
+    buildAreas(this);
     this.finishChunks();
     this.buildMs = Math.round(performance.now() - t0);
 
     // 小物（種類ごとの数で InstancedMesh を作る）
     this.props = new Props(scene, this.blinkMat);
     const caps = {};
-    for (const p of this.propList) { caps[p.t] = (caps[p.t] || 0) + 1; if (p.t === 'signal') caps.lamp = (caps.lamp || 0) + 6; if (p.t === 'vending') caps.vendlight = (caps.vendlight || 0) + 1; if (['tree', 'bin', 'hydrant', 'vending', 'car'].includes(p.t)) caps.shadow = (caps.shadow || 0) + 1; }
+    for (const p of this.propList) { caps[p.t] = (caps[p.t] || 0) + 1; if (p.t === 'signal') caps.lamp = (caps.lamp || 0) + 6; if (p.t === 'vending') caps.vendlight = (caps.vendlight || 0) + 1; if (['tree', 'bin', 'hydrant', 'vending', 'car', 'ptree', 'stall'].includes(p.t)) caps.shadow = (caps.shadow || 0) + 1; if (p.t === 'ptree') caps.ptrunk = (caps.ptrunk || 0) + 1; if (p.t === 'slantern') caps.lamp = (caps.lamp || 0) + 2; }
     for (const k of Object.keys(caps)) caps[k] = Math.min(caps[k], 4000);
     this.props.setItems(this.propList, caps);
     // 小物を探しやすいよう、64m のマスに分けておく
@@ -245,7 +256,7 @@ export class City {
   buildBlocks() {
     for (const b of this.map.blocks) {
       const c = centroid(b.poly);
-      this.B(c[0], c[1], 'sidewalk').polyTop(b.poly, 0.25, 4.8);
+      if (!b.open) this.B(c[0], c[1], 'sidewalk').polyTop(b.poly, 0.25, 4.8); // 開けた場所は地面（areaView）が自分で敷く
       this.B(c[0], c[1], 'curb').walls(b.poly, 0, 0.25);
     }
   }
@@ -283,8 +294,17 @@ export class City {
     const dRing = Math.hypot(cx - RING.x, cz - RING.z);
     const edges = this.streetEdges(poly);
     const pick = (arr) => arr[Math.floor(r() * arr.length)];
+    const era = lot.era;
     let floors, style;
-    if (D === 'downtown') {
+    if (era === 'new') {
+      // 急に建つ新しい高層ビル：ガラスの塔（下の 2 階の上に細い塔）。上の方は LED の光の帯
+      floors = 26 + Math.floor(r() * 22);
+      style = pick([2, 2, 0, 4]);
+    } else if (era === 'old') {
+      // 古い低層の街並み：3〜5 階のレンガ・タイル・下町風の建物
+      floors = (D === 'downtown' ? 4 : 3) + Math.floor(r() * 3);
+      style = pick([3, 5, 1, 3]);
+    } else if (D === 'downtown') {
       floors = 13 + Math.floor(r() * 20);
       floors = Math.round(floors * (1 + 0.6 * Math.max(0, 1 - dRing / 260)));
       if (lot.area < 300) floors = Math.min(floors, 14);
@@ -337,12 +357,12 @@ export class City {
       this.prop('avlight', cx, h3 + 22, cz);
       topPoly = p3; topH = h3;
       h = h3;
-    } else if ((D === 'downtown' && r() < 0.4 && h > 30) || (D === 'tokyo' && h > 24 && r() < 0.25)) {
+    } else if (era === 'new' || (D === 'downtown' && r() < 0.4 && h > 30) || (D === 'tokyo' && h > 24 && r() < 0.25)) {
       // 低層部（2 階）の上に細い塔
       const ph = 2 * FLOOR;
       facadeWalls(poly, 0, ph, true);
       roofAt(poly, ph);
-      const p2 = scalePoly(poly, 0.68 + r() * 0.15);
+      const p2 = scalePoly(poly, era === 'new' ? 0.62 + r() * 0.1 : 0.68 + r() * 0.15);
       facadeWalls(p2, ph, h, false);
       roofAt(p2, h);
       topPoly = p2;
@@ -352,7 +372,7 @@ export class City {
     }
     if (D !== 'downtown' || style !== 6) {
       // セットバック（上に小さな塔）
-      if (D === 'downtown' && h > 50 && r() < 0.5) {
+      if ((D === 'downtown' || era === 'new') && h > 50 && (era === 'new' || r() < 0.5)) {
         const p3 = scalePoly(topPoly, 0.55 + r() * 0.2), h3 = h + Math.round((8 + r() * 20) / FLOOR) * FLOOR;
         facadeWalls(p3, h, h3, false);
         roofAt(p3, h3);
@@ -364,6 +384,13 @@ export class City {
     if (D === 'residential' && style === 3) B('cornice').walls(scalePoly(poly, 1.03), h - 1.0, h - 0.3);
     else if (r() < 0.5) B('cornice').walls(scalePoly(topPoly, 1.012), topH - 1.2, topH - 0.85);
 
+    // 新しい高層ビル：塔の頭と、下の段の屋根に LED の光の帯
+    if (era === 'new') {
+      const led = pick(NEON);
+      B('glow').walls(scalePoly(topPoly, 1.006), topH - 2.4, topH - 1.6, 0, 1, 1, 0, led);
+      B('glow').walls(scalePoly(topPoly, 1.006), topH - 6.4, topH - 6.1, 0, 1, 1, 0, led);
+      if (topPoly !== poly) B('glow').walls(scalePoly(poly, 1.006), 2 * FLOOR - 0.5, 2 * FLOOR - 0.2, 0, 1, 1, 0, [1.4, 2.2, 3]);
+    }
     // ── 屋上 ──
     const roofPt = (k = 0.6) => randomInPoly(topPoly, r, k);
     const nAC = D === 'warehouse' || D === 'harbor' ? 2 + Math.floor(r() * 4) : Math.floor(r() * 5);
@@ -382,7 +409,7 @@ export class City {
     // 屋上のネオンの縁取り（繁華街・東京）
     if ((D === 'downtown' && r() < 0.45) || (D === 'tokyo' && r() < 0.3)) B('glow').walls(scalePoly(topPoly, 1.008), topH + 0.95, topH + 1.18, 0, 1, 1, 0, pick(NEON));
     // 瓦の屋根（東京×NY の混ざり）：低めのビルにときどき載せる
-    if ((D === 'tokyo' && r() < 0.12 && topH < 30) || (D === 'residential' && r() < 0.06) || (D === 'downtown' && topH < 60 && r() < 0.08)) this.pagodaRoof(topPoly, topH, r, D === 'tokyo');
+    if ((era === 'old' && r() < 0.3 && topH < 24) || (era !== 'new' && D === 'tokyo' && r() < 0.12 && topH < 30) || (D === 'residential' && r() < 0.06) || (D === 'downtown' && topH < 60 && r() < 0.08)) this.pagodaRoof(topPoly, topH, r, D === 'tokyo');
     // 屋上の看板（脚つき）
     if ((D === 'tokyo' || D === 'residential') && edges.length && r() < (D === 'tokyo' ? 0.2 : 0.06) && topH < 40) {
       const e = edges[0];
@@ -681,7 +708,7 @@ export class City {
       let poleLast = null;
       for (let s = trimA + phase; s < trimB; s += 15) {
         const x = A.x + d[0] * s + Rx * off, z = A.z + d[1] * s + Rz * off;
-        if (map.landAt(x, z) !== 2 || map.clearanceAt(x, z) < 1.3) { poleLast = null; continue; }
+        if (map.landAt(x, z) !== 2 || map.clearanceAt(x, z) < 1.3 || map.areaAt(x, z) >= 0) { poleLast = null; continue; }
         const D = districtAt(x, z);
         const k = Math.round((s - trimA - phase) / 15);
         const ax = -Rx * side, az = -Rz * side; // 道路の方
@@ -822,6 +849,7 @@ export class City {
         if (o.glow) m.layers.enable(LAYER_GLOW);
         if (o.order) m.renderOrder = o.order;
         m.userData.noLow = !!o.noLow;
+        m.userData.highOnly = !!o.highOnly;
         m.matrixAutoUpdate = false; m.updateMatrix();
         this.scene.add(m);
         ch.meshes.push(m);
@@ -856,7 +884,8 @@ export class City {
       for (const ch of this.chunks.values()) {
         const dx = Math.max(0, Math.abs(px - ch.x) - CHUNK / 2), dz = Math.max(0, Math.abs(pz - ch.z) - CHUNK / 2);
         const vis = dx * dx + dz * dz < V * V;
-        for (const m of ch.meshes) m.visible = vis && !(low && m.userData.noLow);
+        const hi = this.quality === 'high';
+        for (const m of ch.meshes) m.visible = vis && !(low && m.userData.noLow) && !(m.userData.highOnly && !hi);
       }
     }
     // 小物と蒸気：30m 動くたびに、近くのものを選び直す

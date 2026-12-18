@@ -17,7 +17,9 @@
     "build:single": "node scripts/build-single.mjs",
     "chase": "node scripts/chase-bot.mjs",
     "slowmo": "node scripts/slowmo-check.mjs",
-    "camera": "node scripts/camera-check.mjs"
+    "camera": "node scripts/camera-check.mjs",
+    "map": "node scripts/map-check.mjs",
+    "open-chase": "node scripts/open-chase.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

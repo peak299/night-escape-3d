@@ -94,7 +94,7 @@ export class PoliceManager {
     u.parked = false;
     u.model.group.visible = true;
     u.wp = { x, z }; u.direct = true;
-    u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = '';
+    u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = ''; u.avOff = 0; u.avT = 0; u.avSign = 1;
     u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999; u.losT = 0; u.los = false;
     u.searchT = 0; u.sx = x; u.sz = z; u.blocking = false; u.role = 'chase';
     u.lightPhase = Math.random();
@@ -137,6 +137,31 @@ export class PoliceManager {
     cands.sort((p, q) => p.cost - q.cost);
     for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4)) return { x: c.n.x, z: c.n.z, direct: false };
     return { x: tx, z: tz, direct: true };
+  }
+
+  // 開けた場所の中（か、すぐ手前）にいるときの障害物よけ：向き desired の先 L m がふさがっていれば、空いている向きへずらす
+  avoid(u, dt, desired) {
+    const b = u.body, map = getMap();
+    const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+    if (map.areaAt(b.x, b.z) < 0 && map.areaAt(b.x + fx * 16, b.z + fz * 16) < 0) { u.avOff = 0; return desired; }
+    u.avT = (u.avT || 0) - dt;
+    if (u.avT <= 0) {
+      u.avT = 0.12;
+      const L = clamp(Math.abs(b.vF) * 0.8 + 9, 10, 26);
+      const clear = (off) => { const h = desired + off; return lineClear(b.x, b.z, b.x + Math.sin(h) * L, b.z + Math.cos(h) * L, 1.5, 1.5); };
+      let pick = 0;
+      if (!clear(0)) {
+        const s0 = u.avSign || 1; // 前回選んだ側を優先して、左右にふらつかない
+        pick = null;
+        for (const k of [0.3, 0.6, 0.9, 1.25, 1.6]) {
+          if (clear(s0 * k)) { pick = s0 * k; break; }
+          if (clear(-s0 * k)) { pick = -s0 * k; u.avSign = -s0; break; }
+        }
+        if (pick === null) pick = s0 * 1.6;
+      }
+      u.avOff = pick;
+    }
+    return desired + (u.avOff || 0);
   }
 
   // 道路のつながりに沿って、(x, z) から速度の向きへ D m 先の道路の中心の点（交差点ではいちばんまっすぐな道を選ぶ）
@@ -377,7 +402,10 @@ export class PoliceManager {
         u.wp = w; u.direct = w.direct;
       }
       const wx = u.direct ? tx : u.wp.x, wz = u.direct ? tz : u.wp.z;
-      const desired = Math.atan2(wx - b.x, wz - b.z);
+      let desired = Math.atan2(wx - b.x, wz - b.z);
+      // 開けた場所（公園・広場・市場…）では、道路の線に沿わず直線で追うので、木・ベンチ・噴水をよける。
+      // 進む向きの先がふさがっているときだけ、空いている向きへ少しずらす（道の上の動きは今までどおり）
+      desired = this.avoid(u, dt, desired);
       const diffA = wrapAngle(desired - b.heading);
       let steer = clamp(-diffA * 2.4, -1, 1);
       let throttle = 1;

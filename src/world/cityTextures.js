@@ -209,3 +209,51 @@ export function makeWaterNormal() {
   g.putImageData(img, 0, 0);
   return tex(c, false);
 }
+
+// 石畳（広場・市場）：6.4m 四方で繰り返す。石は約 0.3m、1 段ごとにずらして並べ、色と明るさをばらつかせる。目地は暗くてザラザラ
+// 戻り値の roughness は、石の面は少しツルツル（濡れた夜の照り返し）、目地はザラザラ
+export function makeCobbleTexture() {
+  const S = 512, rows = 22, rh = S / rows;
+  const [c, g] = canvas(S, S);
+  const [cr, gr] = canvas(S, S);
+  const r = mulberry32(2718);
+  g.fillStyle = '#17151a'; g.fillRect(0, 0, S, S);
+  gr.fillStyle = 'rgb(215,215,215)'; gr.fillRect(0, 0, S, S);
+  const tones = [[104, 98, 96], [122, 112, 100], [88, 90, 98], [132, 120, 104], [96, 92, 86]];
+  for (let row = 0; row < rows; row++) {
+    const y = row * rh;
+    let x = -r() * 18;
+    while (x < S) {
+      const w = 15 + r() * 11, t = tones[Math.floor(r() * tones.length)], k = 0.78 + r() * 0.4;
+      const col = `rgb(${t[0] * k | 0},${t[1] * k | 0},${t[2] * k | 0})`;
+      for (const ox of [0, -S]) {
+        g.fillStyle = col; g.beginPath(); g.roundRect(x + 1.3 + ox, y + 1.2, w - 2.6, rh - 2.4, 4); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(x + 2.5 + ox, y + 1.6, w - 5, 2);
+        gr.fillStyle = `rgb(${95 + r() * 55 | 0},${95 + r() * 55 | 0},${95 + r() * 55 | 0})`; gr.beginPath(); gr.roundRect(x + 1.3 + ox, y + 1.2, w - 2.6, rh - 2.4, 4); gr.fill();
+      }
+      x += w;
+    }
+  }
+  for (let i = 0; i < 2200; i++) { const v = r() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${0.03 + r() * 0.04})`; g.fillRect(r() * S, r() * S, 1 + r() * 2, 1 + r() * 2); }
+  // しみ・苔
+  for (let i = 0; i < 24; i++) { const x = r() * S, y = r() * S, rad = 14 + r() * 40; const gd = g.createRadialGradient(x, y, 0, x, y, rad); gd.addColorStop(0, r() < 0.5 ? 'rgba(10,20,12,0.35)' : 'rgba(0,0,0,0.3)'); gd.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+  return { map: tex(c), roughness: tex(cr, false) };
+}
+
+// 砂利・土（空き地・神社の境内）：6.4m 四方で繰り返す。細かい石のつぶと、雑草のまだら
+export function makeGravelTexture() {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const [cr, gr] = canvas(S, S);
+  const r = mulberry32(3141);
+  g.fillStyle = '#26221e'; g.fillRect(0, 0, S, S);
+  gr.fillStyle = 'rgb(205,205,205)'; gr.fillRect(0, 0, S, S);
+  for (let i = 0; i < 16000; i++) {
+    const v = 48 + r() * 110, w = 1 + r() * 3.2;
+    g.fillStyle = `rgba(${v * 1.02 | 0},${v * 0.97 | 0},${v * 0.9 | 0},${0.45 + r() * 0.4})`;
+    for (const ox of [0, -S]) g.fillRect(r() * S + ox, r() * S, w, w * (0.6 + r() * 0.6));
+  }
+  for (let i = 0; i < 60; i++) { const x = r() * S, y = r() * S, rad = 12 + r() * 36; const gd = g.createRadialGradient(x, y, 0, x, y, rad); gd.addColorStop(0, i % 3 ? 'rgba(22,40,18,0.55)' : 'rgba(10,8,6,0.5)'); gd.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+  for (let i = 0; i < 14; i++) { const x = r() * S, y = r() * S, rad = 10 + r() * 26; const gd = gr.createRadialGradient(x, y, 0, x, y, rad); gd.addColorStop(0, 'rgba(10,10,10,0.9)'); gd.addColorStop(1, 'rgba(205,205,205,0)'); gr.fillStyle = gd; gr.fillRect(x - rad, y - rad, rad * 2, rad * 2); } // 水たまり
+  return { map: tex(c), roughness: tex(cr, false) };
+}

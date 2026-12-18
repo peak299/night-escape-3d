@@ -184,15 +184,126 @@ function bollard() {
   return merge([part(new THREE.CylinderGeometry(0.18, 0.24, 0.6, 8), [0.12, 0.12, 0.13], 0, 0.3, 0), part(new THREE.SphereGeometry(0.2, 8, 4, 0, 6.29, 0, 1.6), [0.12, 0.12, 0.13], 0, 0.6, 0)]);
 }
 
+// ── 3 段階目：公園・広場・市場・神社・空き地の小物 ──
+const blob = (r, x, y, z, k, col, det = 1, seed = 0) => {
+  const g = new THREE.IcosahedronGeometry(r, det);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+    const f = 1 + 0.17 * Math.sin(vx * 3.1 + seed) * Math.cos(vz * 2.7 + seed) + 0.09 * Math.sin(vy * 5.3 + seed);
+    p.setXYZ(i, vx * f, vy * f * k, vz * f);
+  }
+  g.computeVertexNormals();
+  return part(g, col, x, y, z);
+};
+// 公園の木の葉（色は InstancedMesh の色で染める）：大きな冠
+function parkFoliage() {
+  const W = [0.62, 0.62, 0.62], L = [0.85, 0.85, 0.85];
+  return merge([
+    blob(2.5, 0, 5.4, 0, 0.82, W, 1, 0), blob(1.85, 1.5, 4.6, 0.5, 0.85, L, 0, 1), blob(1.75, -1.45, 4.7, -0.6, 0.85, W, 0, 2),
+    blob(1.6, 0.2, 6.6, -0.9, 0.85, L, 0, 3), blob(1.5, -0.4, 4.3, 1.5, 0.85, [0.5, 0.5, 0.5], 0, 4),
+  ]);
+}
+// 幹と、足もとの石の縁（染めない）
+function parkTrunk() {
+  return merge([
+    part(new THREE.CylinderGeometry(0.17, 0.3, 4.6, 7), [0.2, 0.14, 0.1], 0, 2.3, 0),
+    part(new THREE.CylinderGeometry(0.1, 0.16, 2.0, 5).rotateZ(-0.7), [0.2, 0.14, 0.1], 0.5, 4.4, 0),
+    part(new THREE.CylinderGeometry(0.95, 1.0, 0.22, 10), [0.34, 0.33, 0.34], 0, 0.11, 0),
+  ]);
+}
+function benchGeo() { // 横 2.1m・奥行 0.7m。座面は +z 側を向く（背もたれは -z）
+  const W = [0.38, 0.24, 0.14], M = [0.12, 0.12, 0.14];
+  const parts = [part(new THREE.BoxGeometry(2.0, 0.07, 0.5), W, 0, 0.48, 0.05), part(new THREE.BoxGeometry(2.0, 0.42, 0.06), W, 0, 0.82, -0.2)];
+  for (const sx of [-0.88, 0.88]) { parts.push(part(new THREE.BoxGeometry(0.09, 0.5, 0.62), M, sx, 0.25, 0)); parts.push(part(new THREE.BoxGeometry(0.09, 0.5, 0.07), M, sx, 0.7, -0.22)); }
+  return merge(parts);
+}
+// カフェのテラス：丸いテーブル・椅子 2 脚・パラソル（全体を色で染める）
+function cafeGeo() {
+  const parts = [
+    part(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 12), [0.75, 0.75, 0.75], 0, 0.76, 0),
+    part(new THREE.CylinderGeometry(0.06, 0.1, 0.76, 6), [0.3, 0.3, 0.3], 0, 0.38, 0),
+    part(new THREE.CylinderGeometry(0.05, 0.05, 2.5, 6), [0.5, 0.5, 0.5], 0, 1.25, 0),
+    part(new THREE.ConeGeometry(1.45, 0.55, 10), [1, 1, 1], 0, 2.6, 0),
+    part(new THREE.ConeGeometry(1.0, 0.2, 10), [0.8, 0.8, 0.8], 0, 2.78, 0),
+  ];
+  for (const a of [0.8, 3.9]) {
+    const x = Math.sin(a) * 0.85, z = Math.cos(a) * 0.85;
+    parts.push(part(new THREE.BoxGeometry(0.42, 0.05, 0.42), [0.55, 0.55, 0.55], x, 0.46, z, a));
+    parts.push(part(new THREE.BoxGeometry(0.42, 0.45, 0.05), [0.55, 0.55, 0.55], x * 1.22, 0.7, z * 1.22, a));
+  }
+  return merge(parts);
+}
+// 屋台：台・柱 4 本・縞の屋根（縞は頂点カラーの明暗。全体を色で染める）
+function stallGeo() {
+  const parts = [
+    part(new THREE.BoxGeometry(3.3, 0.9, 1.1), [0.45, 0.4, 0.34], 0, 0.55, 0.45),
+    part(new THREE.BoxGeometry(3.4, 0.07, 1.3), [0.7, 0.66, 0.6], 0, 1.03, 0.45),
+    part(new THREE.BoxGeometry(3.3, 1.3, 0.08), [0.3, 0.28, 0.26], 0, 1.0, -0.95), // 奥の壁
+  ];
+  for (const sx of [-1.6, 1.6]) for (const sz of [-0.95, 1.0]) parts.push(part(new THREE.BoxGeometry(0.09, 2.6, 0.09), [0.35, 0.33, 0.3], sx, 1.3, sz));
+  const n = 8;
+  for (let k = 0; k < n; k++) {
+    const x0 = -1.85 + k * (3.7 / n), c = k % 2 ? 0.5 : 1.0;
+    const g = new THREE.BufferGeometry();
+    const P = [[x0, 2.78, -1.15], [x0 + 3.7 / n, 2.78, -1.15], [x0 + 3.7 / n, 2.35, 1.5], [x0, 2.35, 1.5]];
+    const pos = []; for (const i of [0, 2, 1, 0, 3, 2]) pos.push(...P[i]);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+    parts.push(part(g, [c, c, c]));
+    const g2 = new THREE.BufferGeometry(); // 前のたれ
+    const Q = [[x0, 2.35, 1.5], [x0 + 3.7 / n, 2.35, 1.5], [x0 + 3.7 / n, 2.1, 1.5], [x0, 2.1, 1.5]];
+    const pos2 = []; for (const i of [0, 2, 1, 0, 3, 2]) pos2.push(...Q[i]);
+    g2.setAttribute('position', new THREE.Float32BufferAttribute(pos2, 3)); g2.computeVertexNormals();
+    parts.push(part(g2, [c, c, c]));
+  }
+  return merge(parts);
+}
+// 石灯籠
+function stoneLantern() {
+  const S = [0.46, 0.46, 0.45], S2 = [0.38, 0.38, 0.38];
+  return merge([
+    part(new THREE.BoxGeometry(0.62, 0.22, 0.62), S2, 0, 0.11, 0),
+    part(new THREE.CylinderGeometry(0.13, 0.15, 0.95, 7), S, 0, 0.7, 0),
+    part(new THREE.CylinderGeometry(0.4, 0.3, 0.14, 8), S, 0, 1.25, 0),
+    part(new THREE.BoxGeometry(0.46, 0.48, 0.46), [0.3, 0.3, 0.3], 0, 1.55, 0),
+    part(new THREE.ConeGeometry(0.62, 0.42, 6), S, 0, 2.0, 0),
+    part(new THREE.SphereGeometry(0.1, 6, 4), S, 0, 2.28, 0),
+  ]);
+}
+// 祠（ほこら）：石の台・木の箱・小さな屋根
+function hokoraGeo() {
+  return merge([
+    part(new THREE.BoxGeometry(1.5, 0.35, 1.5), [0.4, 0.4, 0.4], 0, 0.175, 0),
+    part(new THREE.BoxGeometry(1.0, 0.85, 0.9), [0.26, 0.17, 0.12], 0, 0.78, 0),
+    part(new THREE.BoxGeometry(0.36, 0.5, 0.04), [0.04, 0.03, 0.03], 0, 0.75, 0.46),
+    part(new THREE.ConeGeometry(1.0, 0.55, 4), [0.15, 0.16, 0.2], 0, 1.5, 0, Math.PI / 4),
+    part(new THREE.BoxGeometry(0.1, 0.5, 0.1), [0.7, 0.08, 0.06], 0.4, 0.6, 0.62),
+  ]);
+}
+// 資材・ドラム缶・タイヤの山
+function junkGeo() {
+  const parts = [];
+  parts.push(part(new THREE.BoxGeometry(1.5, 0.8, 1.1), [0.38, 0.28, 0.16], -0.4, 0.4, 0.1, 0.2));
+  parts.push(part(new THREE.BoxGeometry(1.1, 0.7, 1.0), [0.32, 0.25, 0.15], 0.0, 1.15, 0.0, -0.3));
+  parts.push(part(new THREE.CylinderGeometry(0.4, 0.4, 1.0, 10), [0.16, 0.3, 0.5], 0.9, 0.5, -0.4));
+  parts.push(part(new THREE.CylinderGeometry(0.4, 0.4, 1.0, 10), [0.5, 0.12, 0.1], 0.9, 0.5, 0.5));
+  for (let k = 0; k < 3; k++) parts.push(part(new THREE.TorusGeometry(0.34, 0.14, 6, 10).rotateX(Math.PI / 2), [0.06, 0.06, 0.07], -1.0 + 0.1 * k, 0.14 + k * 0.28, -0.7 + 0.05 * k));
+  return merge(parts);
+}
+function bushGeo() { return merge([blob(0.8, 0, 0.5, 0, 0.75, [0.16, 0.3, 0.14], 1, 1), blob(0.55, 0.6, 0.35, 0.2, 0.8, [0.2, 0.34, 0.16], 0, 2)]); }
+
 const SIGNAL_COLORS = [new THREE.Color(3.2, 0.12, 0.08), new THREE.Color(3.2, 1.7, 0.1), new THREE.Color(0.1, 3.2, 1.0)];
 const SIGNAL_OFF = [new THREE.Color(0.12, 0.02, 0.02), new THREE.Color(0.12, 0.08, 0.02), new THREE.Color(0.02, 0.1, 0.05)];
 const CAR_COLORS = [0xe8eaef, 0x2a2c33, 0xc42a30, 0x3b62a8, 0xb8bcc4, 0x5f7a5c, 0xe0c890, 0x8e4bb0].map((c) => new THREE.Color(c));
 export const CONTAINER_COLORS = [0xb8342a, 0x2a5fa8, 0x2f8a4a, 0xd88a1e, 0x8a8f96, 0x6a2f86, 0x1f7f86, 0xc9b23a].map((c) => new THREE.Color(c));
 const VEND_COLORS = [new THREE.Color(2.2, 2.3, 2.6), new THREE.Color(2.6, 1.2, 1.2), new THREE.Color(1.2, 1.8, 2.8), new THREE.Color(2.4, 2.4, 1.5)];
 const LANTERN = new THREE.Color(2.1, 0.42, 0.16);
+const TREE_TINT = [new THREE.Color(0.42, 0.78, 0.3), new THREE.Color(1.1, 0.85, 0.12), new THREE.Color(1.15, 0.62, 0.78), new THREE.Color(0.17, 0.36, 0.2)];
+const AWN_TINT = [new THREE.Color(1.9, 0.55, 0.5), new THREE.Color(1.9, 1.7, 1.2), new THREE.Color(0.7, 1.6, 1.0), new THREE.Color(0.7, 1.15, 2.0), new THREE.Color(2.0, 1.2, 0.4), new THREE.Color(1.6, 1.6, 1.8)];
+const STONE_GLOW = new THREE.Color(3.0, 1.6, 0.6);
 
 // 小物の種類と「低」画質で隠すもの
-const LOW_HIDE = ['bin', 'hydrant', 'antenna', 'shadow', 'cone', 'vending', 'vendlight', 'pole', 'lantern', 'bollard'];
+const LOW_HIDE = ['bin', 'hydrant', 'antenna', 'shadow', 'cone', 'vending', 'vendlight', 'pole', 'lantern', 'bollard', 'bush'];
 
 export class Props {
   constructor(scene, blinkMat) {
@@ -263,11 +374,21 @@ export class Props {
       mast: { geo: latticeMast(), mat: std({ map: lattice, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.3, emissive: 0x200404 }), cast: true },
       container: { geo: container(), mat: new THREE.MeshStandardMaterial({ map: makeContainerTexture(), roughness: 0.55, metalness: 0.35 }), cast: true, color: true },
       bollard: { geo: bollard(), mat: std({ roughness: 0.6, metalness: 0.3 }) },
+      ptree: { geo: parkFoliage(), mat: std({ roughness: 0.9 }), cast: true, color: true },
+      ptrunk: { geo: parkTrunk(), mat: std({ roughness: 0.95 }) },
+      bench: { geo: benchGeo(), mat: std({ roughness: 0.7, metalness: 0.15 }) },
+      cafe: { geo: cafeGeo(), mat: std({ roughness: 0.65, side: THREE.DoubleSide }), color: true },
+      stall: { geo: stallGeo(), mat: std({ roughness: 0.75, side: THREE.DoubleSide }), cast: true, color: true },
+      slantern: { geo: stoneLantern(), mat: std({ roughness: 0.9 }) },
+      hokora: { geo: hokoraGeo(), mat: std({ roughness: 0.85 }) },
+      junk: { geo: junkGeo(), mat: std({ roughness: 0.8, metalness: 0.2 }) },
+      bush: { geo: bushGeo(), mat: std({ roughness: 0.95 }) },
     };
     this.mesh = {};
     this.signals = []; // [{ index (lamp の先頭), axis, phase }]
     this.sigT = 0;
     this.low = false;
+    this.high = false;
     this.items = [];
   }
 
@@ -293,6 +414,7 @@ export class Props {
   // 品質「低」では細かい小物を省く
   setDetail(level) {
     this.low = level === 'low' || level === 'min';
+    this.high = level === 'high';
     for (const k of LOW_HIDE) if (this.mesh[k]) this.mesh[k].visible = !this.low;
   }
 
@@ -314,6 +436,8 @@ export class Props {
     };
     const shadow = (x, y, z, sx, sz, r = 0) => { loc.compose(pos.set(x, y, z), q.setFromAxisAngle(up, r), scl.set(sx, 1, sz)); put('shadow', loc); };
     for (const p of list) {
+      if (p.decor && this.low) continue; // かざりは「低」で省く
+      if (p.hi && !this.high) continue; // 「高」だけのかざり
       m4.compose(pos.set(p.x, p.y || 0, p.z), q.setFromAxisAngle(up, p.r || 0), scl.set(p.s || 1, p.sy || p.s || 1, p.sz || p.s || 1));
       switch (p.t) {
         case 'signal': {
@@ -340,7 +464,18 @@ export class Props {
           break;
         }
         case 'cone': put('cone', m4, p.col ? col.setRGB(p.col[0], p.col[1], p.col[2]) : col.setRGB(1, 1, 1)); break;
-        case 'lantern': put('lantern', m4, LANTERN); break;
+        case 'lantern': put('lantern', m4, p.col ? col.setRGB(p.col[0], p.col[1], p.col[2]) : LANTERN); break;
+        case 'ptree': {
+          put('ptree', m4, TREE_TINT[(p.c || 0) % TREE_TINT.length]); put('ptrunk', m4);
+          const k = 5.2 * (p.s || 1); shadow(p.x, (p.y || 0) + 0.02, p.z, k, k);
+          break;
+        }
+        case 'cafe': case 'stall': put(p.t, m4, AWN_TINT[(p.c || 0) % AWN_TINT.length]); if (p.t === 'stall') shadow(p.x, (p.y || 0) + 0.02, p.z, 4.2, 3.6, p.r || 0); break;
+        case 'slantern': {
+          put('slantern', m4);
+          for (const side of [0, Math.PI]) { lm.makeTranslation(0, 1.55, side ? -0.235 : 0.235).multiply(ry.makeRotationY(side)); loc.multiplyMatrices(m4, lm); put('lamp', loc, STONE_GLOW); }
+          break;
+        }
         case 'container': put('container', m4, CONTAINER_COLORS[(p.c || 0) % CONTAINER_COLORS.length]); break;
         default: put(p.t, m4);
       }

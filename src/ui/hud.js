@@ -186,7 +186,9 @@ export class HUD {
     const g = cv.getContext('2d');
     const im = g.createImageData(GRID.w, GRID.h);
     const COL = [[14, 26, 70, 200], [120, 110, 190, 150], [52, 46, 86, 150], [18, 14, 34, 120]];
-    for (let i = 0; i < GRID.w * GRID.h; i++) { const c = COL[m.land[i]]; im.data.set(c, i * 4); }
+    // 公園・広場・神社などの開けた場所は、歩道とは少し違う緑がかった色で見分けられるようにする
+    const OPEN = [40, 78, 62, 165];
+    for (let i = 0; i < GRID.w * GRID.h; i++) { const l = m.land[i]; const c = m.open[i] && l === 2 ? OPEN : COL[l]; im.data.set(c, i * 4); }
     g.putImageData(im, 0, 0);
     this._mapImg = cv;
     return cv;
