@@ -538,6 +538,10 @@
 - **画質「低」は軽いまま**：ヘリは「高」だけ。「低」で増えたのは、画面の仕上げのパスの数行（端の赤青）と、検問のときに一時的に増える車 1 台ぶん（最大台数 + 1 まで）だけ。パトランプの実ライトは 3 個のまま（シェーダーの作り直しなし）。
 - **「高」の描画回数**：ヘリは最大 5 回（同じ画面でヘリを消して数えた差。見えている部品だけ数えられるので、空を見ない場面では 2 回）。「高」の画面全体は 670〜770 回なので 1% 未満。検問の 1 台ぶん（約 25 回）は検問の間だけ。
 
+### 公開の確認（セッション 8）
+- main に push（730e76f）→ Actions「Build & Deploy」成功（main 側の実行は、同じコミットで作業ブランチ側の実行が始まったため取り消され、作業ブランチ側の実行が同じ中身を公開した）→ 公開 URL のバンドル名がローカルのビルドと同じ（`index-CWYBOU2L.js`）。
+- `BASE_URL=https://peak299.github.io/night-escape-3d/ npm run verify`：エラー 0、明るさ 43〜68・黒でない画素 98〜100%、安全装置は画質を下げず（この回は走行中にスローが 1 回出て、撮った瞬間の時間の倍率 0.4）。同じ URL で `feel-bot`：ローカルと同じ数値（右ドリフト中にさらに右 → 右 56°、左へ切る → 左 37°、離す → 0°。90 km/h の進路だけ 46° → 47° の 1° のぶれ）、パネルのスライダー 14 本。
+
 ### 変更したファイル
 - 新規：`src/game/gameTune.js`（追手の強さ・スローの数値と保存）、`src/fx/helicopter.js`、`src/game/slowmo.js`、`scripts/chase-bot.mjs`・`scripts/chase-shots.mjs`・`scripts/camera-check.mjs`・`scripts/slowmo-check.mjs`（`npm run chase` / `camera` / `slowmo`）
 - 変更：`src/game/police.js`（役割・見つかっているか・検問）、`src/game/game.js`（捕まる・逃げ切り・遅くなる・スロー・危機一髪）、`src/camera.js`、`src/audio/audio.js`（サイレン 2 声とドップラー・ヘリ・逃げ切りの音・スローの音）、`src/fx/post.js`（画面の端の赤青）、`src/ui/hud.js`・`index.html`（逃げ切りのゲージ・ESCAPED）、`src/ui/tuning.js`（ゲームの調整の段）、`src/vehicles/arcadeBody.js`（`cap`・`steerDt` の 2 行だけ。渡さなければ今までと同じ）、`src/main.js`、`src/safety.js`（`?heli=0`）、README
