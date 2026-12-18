@@ -1,6 +1,7 @@
 // 操作の調整パネル（T キーで開閉）。スライダーで走りの数値を遊びながら変えられる。
 // 変えた数値はブラウザに保存され、次に開いたときも使われる。「コピー」で一覧をクリップボードへ。
 import { ARCADE, ARCADE_UI } from '../vehicles/arcadeBody.js';
+import { GAME_TUNE, GAME_TUNE_UI, saveGameTune } from '../game/gameTune.js';
 
 const KEY = 'ne3d-tuning';
 
@@ -32,6 +33,9 @@ const CSS = `
   border: 1px solid #ff3fb4; border-radius: 4px; cursor: pointer; }
 #tune button:hover { background: rgba(255, 63, 180, .35); }
 #tune .msg { margin-top: 6px; min-height: 14px; color: #7dff9a; font-size: 11px; }
+#tune h4 { font-size: 12px; letter-spacing: .1em; color: #3ff0ff; margin: 12px 0 2px; padding-top: 8px; border-top: 1px solid rgba(63,240,255,.3); }
+#tune .tg { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
+#tune .tg input { width: 16px; height: 16px; accent-color: #ff3fb4; }
 #tune textarea { width: 100%; height: 90px; margin-top: 6px; font: 11px monospace; color: #fff; background: #000; border: 1px solid #555; display: none; }
 #tune-tip { margin-bottom: 8px; font-size: 11px; opacity: .5; text-shadow: 0 0 6px #000; }
 `;
@@ -42,8 +46,10 @@ const fmt = (v, step) => {
 };
 
 export class TuningPanel {
-  constructor(tune, getBody) {
+  // tune：走りの数値（ARCADE と同じ形）、gameTune：ゲームの調整（GAME_TUNE と同じ形。追手の強さ・スロー）
+  constructor(tune, getBody, gameTune = { ...GAME_TUNE }) {
     this.tune = tune;
+    this.gameTune = gameTune;
     this.getBody = getBody;
     const style = document.createElement('style');
     style.textContent = CSS;
@@ -54,6 +60,8 @@ export class TuningPanel {
       <div class="note">T キーで閉じる。走りながら動かすと、すぐに反映されます。変えた数値はこのブラウザに保存されます。</div>
       <div class="rows"></div>
       <div class="live"></div>
+      <h4>ゲームの調整</h4>
+      <div class="grows"></div>
       <div class="btns"><button data-a="copy">コピー</button><button data-a="reset">初期値に戻す</button><button data-a="close">閉じる</button></div>
       <div class="msg"></div>
       <textarea readonly></textarea>`;
@@ -85,10 +93,37 @@ export class TuningPanel {
       rowsEl.appendChild(row);
       this.rows[it.key] = { input, val, it };
     }
+    // ゲームの調整（追手の強さ・スロー）。保存は別のキー
+    this.grows = {};
+    const growsEl = el.querySelector('.grows');
+    for (const it of GAME_TUNE_UI) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      if (it.toggle) {
+        row.innerHTML = `<label class="top tg"><span>${it.label}</span><input type="checkbox"></label><div class="hint">${it.hint}</div>`;
+        const input = row.querySelector('input');
+        input.addEventListener('change', () => { this.gameTune[it.key] = input.checked ? 1 : 0; saveGameTune(this.gameTune); input.blur(); });
+        this.grows[it.key] = { input, it };
+      } else {
+        row.innerHTML = `<div class="top"><span>${it.label}</span><span class="val"></span></div>
+          <input type="range" min="${it.min}" max="${it.max}" step="${it.step}"><div class="hint">${it.hint}</div>`;
+        const input = row.querySelector('input');
+        const val = row.querySelector('.val');
+        input.addEventListener('input', () => {
+          this.gameTune[it.key] = Number(input.value);
+          val.textContent = fmt(input.value, it.step);
+          saveGameTune(this.gameTune);
+        });
+        input.addEventListener('change', () => input.blur());
+        input.addEventListener('pointerup', () => input.blur());
+        this.grows[it.key] = { input, val, it };
+      }
+      growsEl.appendChild(row);
+    }
     el.addEventListener('click', (e) => {
       const a = e.target.dataset && e.target.dataset.a;
       if (a === 'copy') this.copy();
-      else if (a === 'reset') { Object.assign(this.tune, ARCADE); this.save(); this.refresh(); this.say('初期値に戻しました'); }
+      else if (a === 'reset') { Object.assign(this.tune, ARCADE); Object.assign(this.gameTune, GAME_TUNE); this.save(); saveGameTune(this.gameTune); this.refresh(); this.say('初期値に戻しました'); }
       else if (a === 'close') this.toggle(false);
     });
     // パネルの上でのクリック・キー操作がゲームに伝わりすぎないように
@@ -112,6 +147,10 @@ export class TuningPanel {
       input.value = this.tune[it.key];
       val.textContent = fmt(this.tune[it.key], it.step);
     }
+    for (const { input, val, it } of Object.values(this.grows || {})) {
+      if (it.toggle) input.checked = !!this.gameTune[it.key];
+      else { input.value = this.gameTune[it.key]; val.textContent = fmt(this.gameTune[it.key], it.step); }
+    }
   }
 
   save() {
@@ -126,9 +165,18 @@ export class TuningPanel {
       const v = this.tune[it.key], d = ARCADE[it.key];
       lines.push(`${it.label}（${it.key}）: ${fmt(v, it.step)}${v !== d ? `　← 初期値 ${fmt(d, it.step)}` : ''}`);
     }
+    lines.push('― ゲームの調整 ―');
+    for (const it of GAME_TUNE_UI) {
+      const v = this.gameTune[it.key], d = GAME_TUNE[it.key];
+      const show = (x) => (it.toggle ? (x ? 'ON' : 'OFF') : fmt(x, it.step));
+      lines.push(`${it.label}（${it.key}）: ${show(v)}${v !== d ? `　← 初期値 ${show(d)}` : ''}`);
+    }
     const all = {};
     for (const it of ARCADE_UI) all[it.key] = this.tune[it.key];
     lines.push(JSON.stringify(all));
+    const g = {};
+    for (const it of GAME_TUNE_UI) g[it.key] = this.gameTune[it.key];
+    lines.push(JSON.stringify(g));
     return lines.join('\n');
   }
 

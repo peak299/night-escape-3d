@@ -130,30 +130,66 @@ export class AudioEngine {
   }
 
   // ---- サイレン ----
+  // 近い 2 台ぶんの声（ウェイル）。近づいてくると音程が上がり、離れていくと下がる（ドップラー効果を大げさにしたもの）
   setupSiren() {
     const ctx = this.ctx;
-    this.sirenOsc = ctx.createOscillator(); this.sirenOsc.type = 'square';
-    this.sirenOsc.frequency.value = 900;
-    this.sirenLfo = ctx.createOscillator(); this.sirenLfo.type = 'triangle'; this.sirenLfo.frequency.value = 0.35;
-    this.sirenDepth = ctx.createGain(); this.sirenDepth.gain.value = 380;
-    this.sirenLfo.connect(this.sirenDepth).connect(this.sirenOsc.frequency);
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
-    this.sirenGain = ctx.createGain(); this.sirenGain.gain.value = 0;
-    this.sirenPan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
-    this.sirenOsc.connect(lp).connect(this.sirenGain).connect(this.sirenPan).connect(this.sfx);
-    const send = ctx.createGain(); send.gain.value = 0.3; this.sirenGain.connect(send).connect(this.reverb);
-    this.sirenOsc.start(); this.sirenLfo.start();
+    this.sirens = [];
+    for (let i = 0; i < 2; i++) {
+      const osc = ctx.createOscillator(); osc.type = 'square';
+      const base = i === 0 ? 900 : 760;
+      osc.frequency.value = base;
+      const lfo = ctx.createOscillator(); lfo.type = 'triangle'; lfo.frequency.value = i === 0 ? 0.35 : 0.29;
+      const depth = ctx.createGain(); depth.gain.value = 380;
+      lfo.connect(depth).connect(osc.frequency);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+      const gain = ctx.createGain(); gain.gain.value = 0;
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain();
+      osc.connect(lp).connect(gain).connect(pan).connect(this.sfx);
+      const send = ctx.createGain(); send.gain.value = 0.3; gain.connect(send).connect(this.reverb);
+      osc.start(); lfo.start();
+      this.sirens.push({ osc, lfo, depth, gain, pan, lp, base, pitch: 1 });
+    }
   }
-  updateSiren(nearestDist, pan, heat, active) {
+  // list：近い順に { dist, pan, vr }（vr = 近づく速さ m/秒。正で近づいている）
+  updateSiren(list, heat, active) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    const v = active ? Math.pow(clamp(1 - nearestDist / 170, 0, 1), 1.6) * 0.075 : 0;
-    this.sirenGain.gain.setTargetAtTime(v, t, 0.1);
-    if (this.sirenPan.pan) this.sirenPan.pan.setTargetAtTime(clamp(pan, -0.8, 0.8), t, 0.1);
-    // 手配レベルが上がると「ウェイル」→「イェルプ」へ
-    const yelp = heat >= 3;
-    this.sirenLfo.frequency.setTargetAtTime(yelp ? 3.2 : 0.35, t, 0.2);
-    this.sirenDepth.gain.setTargetAtTime(yelp ? 260 : 380, t, 0.2);
+    const yelp = heat >= 3; // 手配レベルが上がると「ウェイル」→「イェルプ」へ
+    this.sirens.forEach((s, i) => {
+      const c = list[i];
+      const v = active && c ? Math.pow(clamp(1 - c.dist / 170, 0, 1), 1.6) * (i === 0 ? 0.075 : 0.05) : 0;
+      s.gain.gain.setTargetAtTime(v, t, 0.1);
+      if (!c) return;
+      if (s.pan.pan) s.pan.pan.setTargetAtTime(clamp(c.pan, -0.8, 0.8), t, 0.1);
+      // ドップラー：近づく速さ 1 m/秒あたり約 0.45%（実際の音速より大げさに）。近いほどわずかに高く・明るく
+      const near = clamp(1 - c.dist / 120, 0, 1);
+      const pitch = clamp(1 + c.vr / 220, 0.78, 1.3) * (1 + near * 0.05);
+      s.pitch = pitch;
+      s.osc.frequency.setTargetAtTime(s.base * pitch, t, 0.12);
+      s.depth.gain.setTargetAtTime((yelp ? 260 : 380) * pitch, t, 0.2);
+      s.lfo.frequency.setTargetAtTime(yelp ? (i ? 3.6 : 3.2) : (i ? 0.29 : 0.35), t, 0.2);
+      s.lp.frequency.setTargetAtTime(1500 + near * 1500, t, 0.2);
+    });
+  }
+
+  // ---- ヘリコプター（画質「高」で出る）：ローターの「バタバタ」 ----
+  setupHeli() {
+    const ctx = this.ctx;
+    const n = this.noiseSource();
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320;
+    const chop = ctx.createGain(); chop.gain.value = 0.5;
+    const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 11;
+    const lfoAmt = ctx.createGain(); lfoAmt.gain.value = 0.5;
+    lfo.connect(lfoAmt).connect(chop.gain);
+    this.heliGain = ctx.createGain(); this.heliGain.gain.value = 0;
+    n.connect(lp).connect(chop).connect(this.heliGain).connect(this.sfx);
+    n.start(); lfo.start();
+  }
+  updateHeli(dist, on) {
+    if (!this.ctx) return;
+    if (!this.heliGain) this.setupHeli();
+    const v = on ? Math.pow(clamp(1 - dist / 220, 0, 1), 1.4) * 0.22 : 0;
+    this.heliGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.3);
   }
 
   // ---- ニトロ ----
@@ -237,6 +273,11 @@ export class AudioEngine {
     this.blip(660, 0.12, 0.08, 'square', 0);
     this.blip(880, 0.12, 0.08, 'square', 0.14);
     this.blip(1320, 0.2, 0.07, 'square', 0.28);
+  }
+
+  escapeJingle() { // 逃げ切り
+    [523, 659, 784, 1047, 1319].forEach((f, i) => this.blip(f, 0.22, 0.07, 'triangle', i * 0.09));
+    this.blip(1568, 0.5, 0.06, 'square', 0.5);
   }
 
   gameOverSting() {

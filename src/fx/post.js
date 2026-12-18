@@ -1,4 +1,4 @@
-// ポストエフェクト：軽い SSAO（画質「高」のみ）+ ブルーム + 自作パス（ラジアルブラー・色収差・色調整・ビネット・フィルムグレイン・被弾フラッシュ）
+// ポストエフェクト：軽い SSAO（画質「高」のみ）+ ブルーム + 自作パス（ラジアルブラー・色収差・色調整・ビネット・フィルムグレイン・被弾フラッシュ・パトランプの光のにじみ）
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -20,10 +20,12 @@ const FinalShader = {
     uDamage: { value: 0 },
     uSat: { value: 1.08 },
     uGrain: { value: 0.018 },
+    uSirenL: { value: new THREE.Color(0, 0, 0) }, // 近くのパトカーの赤・青の光が画面の左右の端ににじむ（強さ込みの色）
+    uSirenR: { value: new THREE.Color(0, 0, 0) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uRadial, uCA, uVignette, uFlash, uTime, uDamage, uSat, uGrain; uniform vec3 uFlashColor;
+    uniform sampler2D tDiffuse; uniform float uRadial, uCA, uVignette, uFlash, uTime, uDamage, uSat, uGrain; uniform vec3 uFlashColor, uSirenL, uSirenR;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -53,6 +55,9 @@ const FinalShader = {
       // ビネット（周辺を少し暗く）
       float vig = smoothstep(0.95, 0.25, r * (1.0 + uRadial * 0.35));
       col *= mix(1.0, vig, 0.45 * uVignette);
+      // パトカーの赤・青の光が画面の端ににじむ（左右と下）
+      float exL = smoothstep(0.26, 0.0, vUv.x), exR = smoothstep(0.74, 1.0, vUv.x), eyB = smoothstep(0.32, 0.0, vUv.y);
+      col += uSirenL * exL * exL + uSirenR * exR * exR + (uSirenL + uSirenR) * 0.35 * eyB * eyB;
       // 被弾時のフラッシュとダメージ時の赤い縁
       col += uFlashColor * uFlash * (0.25 + r);
       col = mix(col, col * vec3(1.2, 0.35, 0.3), uDamage * smoothstep(0.3, 0.9, r) * (0.7 + 0.3 * sin(uTime * 6.0)));

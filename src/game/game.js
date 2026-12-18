@@ -6,12 +6,14 @@ import { GAME, PLAYER_PARAMS } from '../config.js';
 export const START = { x: -2.5, z: -224, heading: 0 };
 import { ArcadeBody } from '../vehicles/arcadeBody.js';
 import { loadTune } from '../ui/tuning.js';
+import { loadGameTune } from './gameTune.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { resolveBuildings, collideCars, snapToLane } from './collision.js';
 import { LaneFollower } from './laneFollow.js';
 import { PoliceManager } from './police.js';
 import { TrafficManager } from './traffic.js';
 import { Pickups } from './pickups.js';
+import { Helicopter } from '../fx/helicopter.js';
 import { clamp, damp, rand } from '../util.js';
 
 export class Game {
@@ -43,10 +45,12 @@ export class Game {
     this.police = new PoliceManager(scene);
     this.traffic = new TrafficManager(scene, 16);
     this.pickups = new Pickups(scene, 5);
+    this.heli = new Helicopter(scene); // 画質「高」のときだけ main.js が有効にする
     this.contact = {};
     this.shake = 0;
     this.flash = 0;
     this.timeScale = 1;
+    this.gtune = loadGameTune(); // 追手の強さ・スロー（調整パネルの下の段）
     this.reset();
   }
 
@@ -68,16 +72,21 @@ export class Game {
     this.heat = 1;
     this.maxHeat = 1;
     this.bustT = 0;
+    this.bust = 0; // 捕まるゲージ（1 で BUSTED）
+    this.bustWhy = '';
     this.driftT = 0;
     this.driftPts = 0;
     this.wreckT = 0;
     this.endReason = '';
+    this.escapeBonus = 0;
+    p.slow = 0; // ぶつかった直後に少し遅くなる量（0〜）
     this.timeScale = 1;
     this.shake = 0;
     this.flash = 0;
     this.police.reset();
     this.traffic.reset(p.body);
     this.pickups.reset(p.body);
+    this.heli.reset(p.body);
     this.fx.sparks.clear(); this.fx.smoke.clear(); this.fx.skids.clear();
     // タイトル用に後ろで待機するパトカー
     const u = this.police.spawn(p.body, this.difficulty(), true);
@@ -85,18 +94,27 @@ export class Game {
     syncCarModel(p.model, p.body, 0.016);
   }
 
+  // 時間とともに強くなる。追手の強さ（調整パネル、c = 0.5〜1.5、標準 1）で全体を強め・弱める
   difficulty() {
     const t = this.time;
     const d = clamp(t / 210, 0, 1);
+    const c = clamp(this.gtune.chase, 0.3, 2);
     return {
       d,
-      policeCount: Math.min(10, 2 + Math.floor(t / 18)),
-      policeSpeed: 50 + 17 * d,
-      lead: 0.35 + 1.3 * d,
-      aggression: 0.25 + 0.75 * d,
-      aheadChance: 0.25 + 0.35 * d,
-      leapTime: 6 - 3 * d,
-      spawnInterval: 3 - 1.5 * d,
+      chase: c,
+      heat: this.heat,
+      policeCount: clamp(Math.round((2 + Math.floor(t / 18)) * (0.6 + 0.4 * c)), 1, 10),
+      policeSpeed: (50 + 17 * d) * (0.9 + 0.1 * c),
+      lead: (0.35 + 1.3 * d) * (0.55 + 0.45 * c),
+      aggression: (0.25 + 0.75 * d) * c,
+      aheadChance: (0.25 + 0.35 * d) * Math.min(1.2, c),
+      flankChance: clamp(0.5 * c, 0, 0.8),
+      leapTime: (6 - 3 * d) / Math.sqrt(c),
+      spawnInterval: (3 - 1.5 * d) / c,
+      // 逃げ切り：警察から evadeDist m 以上離れ、どの警察からも見えない時間が evadeTime 秒続く
+      evadeDist: 80,
+      evadeTime: (7 + 1.3 * this.heat) * (0.6 + 0.4 * c),
+      canEvade: t > 20,
     };
   }
 
@@ -162,12 +180,15 @@ export class Game {
     else if (playing) P.nitro = Math.min(GAME.nitroMax, P.nitro + GAME.nitroRegen * dt);
     if (P.nitroOn && !wasOn) { this.audio.nitroBurst(); this.shake += 0.3; }
 
+    // ぶつかった直後は少し遅くなる（1.5 秒ほどで戻る）。耐久が減ると最高速もわずかに落ちる
+    P.slow = Math.max(0, P.slow - dt * 0.22);
+    const cap = 1 - Math.min(0.3, P.slow) - (1 - Math.max(0, P.health) / GAME.maxHealth) * 0.08;
     // 物理（サブステップ）
     const steps = Math.max(1, Math.ceil(dt / (1 / 120)));
     const h = dt / steps;
     let maxImpact = 0;
     for (let s = 0; s < steps; s++) {
-      if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn });
+      if (this.state !== 'title' && this.state !== 'countdown') B.step(h, { throttle, steer: P.steer, handbrake: hand, nitro: P.nitroOn, cap });
       if (!this.debugNoWalls) resolveBuildings(B, P.contact); // debugNoWalls はドリフト計測用（ふだんは常に判定する）
       if (P.contact.impact > maxImpact) { maxImpact = P.contact.impact; Object.assign(this.contact, P.contact); }
     }
@@ -181,8 +202,9 @@ export class Game {
     if (this.state !== 'title' && this.state !== 'countdown') {
       this.police.update(dt, P, diff, (c, kind, u) => {
         if (c.impact > 9) { this.emitSparks(c.x, 0.5, c.z, 14, c.nx, c.nz, 12); this.puff(c.x, c.z, 6); }
-        if (c.impact > 14 && u.dist < 60) { this.audio.crash(0.4); this.hud.popup('COP CRASHED +300', 'drift'); this.bonus += this.state === 'playing' ? 300 : 0; }
+        if (c.impact > 14 && u.dist < 60) this.copCrashed(u, 'COP CRASHED +300', 300);
       });
+      this.policeEvents();
       this.traffic.update(dt, P, this.allBodies(), (c) => { if (c.impact > 9) this.emitSparks(c.x, 0.5, c.z, 8, c.nx, c.nz, 10); });
       this.carCollisions();
       this.nearMissCheck();
@@ -220,11 +242,22 @@ export class Game {
         this.audio.alarm();
         this.audio.setMusicIntensity(heat, true);
       }
-      // 逮捕判定
+      // 逮捕判定（捕まるゲージ）：
+      //   ・止まりかけで、すぐ横に警察（今までのルール。3 秒）
+      //   ・囲まれる：13m 以内に 3 台以上いて、遅い（1.2 秒）
+      //   ・くっつかれる：6.5m 以内に張り付かれ続ける（遅いと 3 秒、速く走っていても 7 秒ほど）
       const near = this.police.nearest(B.x, B.z);
-      if (B.speed < 3 && near.dist < 8.5) this.bustT += dt;
-      else this.bustT = Math.max(0, this.bustT - dt * 1.5);
-      if (this.bustT > GAME.bustTime) this.endGame('BUSTED');
+      const n13 = this.police.countNear(B.x, B.z, 13);
+      let rate = 0, why = '';
+      if (B.speed < 3 && near.dist < 8.5) { rate = 1 / GAME.bustTime; why = 'STOPPED'; }
+      if (n13 >= 3 && B.speed < 14 && 1 / 1.2 > rate) { rate = 1 / 1.2; why = 'SURROUNDED'; }
+      if (near.dist < 6.5) { const r = B.speed < 20 ? 1 / 3 : 1 / 7; if (r > rate) { rate = r; why = 'PINNED'; } }
+      if (rate > 0) { this.bust += dt * rate * (0.7 + 0.3 * diff.chase); this.bustWhy = why; }
+      else this.bust = Math.max(0, this.bust - dt * 0.5);
+      this.bustT = this.bust * GAME.bustTime; // 以前の表示・ボットとの互換
+      if (this.bust >= 1) this.endGame('BUSTED');
+      // 逃げ切り
+      else if (this.police.evade >= 1) this.endGame('ESCAPED');
       if (P.health <= 0) { P.health = 0; this.endGame('WRECKED'); }
     }
     if (wrecking) {
@@ -286,10 +319,20 @@ export class Game {
       }
     }
     for (let i = 0; i < police.length; i++) {
-      for (let j = i + 1; j < police.length; j++) collideCars(police[i].body, police[j].body, null);
+      for (let j = i + 1; j < police.length; j++) {
+        const imp = collideCars(police[i].body, police[j].body, tmp);
+        // パトカー同士の衝突（横・正面から来た車どうしがぶつかる）
+        if (imp > 8 && Math.min(police[i].dist, police[j].dist) < 55) {
+          this.emitSparks(tmp.x, 0.6, tmp.z, 16, tmp.nx, tmp.nz, 12); this.puff(tmp.x, tmp.z, 5);
+          this.copCrashed(police[i], 'COP PILE-UP +400', 400);
+        }
+      }
       for (const c of traffic) {
         const imp = collideCars(police[i].body, c.body, tmp);
-        if (imp > 6) { c.wrecked = 4; this.emitSparks(tmp.x, 0.6, tmp.z, 10, tmp.nx, tmp.nz, 10); }
+        if (imp > 6) {
+          c.wrecked = 4; this.emitSparks(tmp.x, 0.6, tmp.z, 10, tmp.nx, tmp.nz, 10);
+          if (imp > 10 && police[i].dist < 55) this.copCrashed(police[i], 'COP CRASHED +300', 300);
+        }
       }
     }
     for (let i = 0; i < traffic.length; i++) for (let j = i + 1; j < traffic.length; j++) {
@@ -316,6 +359,31 @@ export class Game {
     this.emitSparks(c.x, 0.6, c.z, 10 + Math.floor(k * 40), c.nx, c.nz, 6 + impact * 0.6);
     if (impact > 10) this.puff(c.x, c.z, 3 + Math.floor(k * 8));
     if (playing && dmg > 6) this.hud.damageFlash();
+    // ぶつかると少し遅くなる
+    if (playing && dmg > 2) P.slow = Math.min(0.3, P.slow + dmg / 90);
+  }
+
+  // パトカーがクラッシュした（振り切った）
+  copCrashed(u, label, pts) {
+    if (u.crashCd > this.time) return;
+    u.crashCd = this.time + 3;
+    this.audio.crash(0.4);
+    this.hud.popup(label, 'drift');
+    if (this.state === 'playing') this.bonus += pts;
+  }
+
+  // 警察からの知らせ（検問・見失った・見つかった）
+  policeEvents() {
+    const ev = this.police.events;
+    const playing = this.state === 'playing';
+    for (const e of ev) {
+      if (!playing) continue;
+      if (e.type === 'roadblock') { this.hud.popup('ROADBLOCK AHEAD', 'heat'); this.audio.alarm(); }
+      else if (e.type === 'lost') { this.hud.popup('LOST THEM — STAY HIDDEN', 'near'); }
+      else if (e.type === 'spotted') { this.hud.popup('SPOTTED!', 'heat'); this.audio.blip(990, 0.1, 0.07, 'square'); this.audio.blip(740, 0.14, 0.07, 'square', 0.12); }
+      else if (e.type === 'roadblockRun' && e.clean) { this.bonus += 500; this.hud.popup('ROADBLOCK RUN +500', 'drift'); this.audio.whoosh(); }
+    }
+    ev.length = 0;
   }
 
   nearMissCheck() {
@@ -353,6 +421,15 @@ export class Game {
     this.endReason = reason;
     this.wreckT = 0;
     this.player.nitroOn = false;
+    if (reason === 'ESCAPED') {
+      // 逃げ切り：手配レベルと時間に応じたボーナス
+      this.escapeBonus = 1000 * this.heat + Math.floor(this.time) * 10;
+      this.bonus += this.escapeBonus;
+      this.score = Math.floor(this.distance) + this.bonus;
+      this.hud.popup(`ESCAPED +${this.escapeBonus}`, 'repair');
+      this.audio.escapeJingle();
+      return;
+    }
     this.shake += 1.2;
     this.flash = 1;
     this.audio.crash(1);
@@ -371,7 +448,7 @@ export class Game {
     if (isBest) { this.best = this.score; localStorage.setItem('ne3d-best', String(this.best)); }
     this.hud.showGameOver({
       reason: this.endReason, score: this.score, distance: Math.floor(this.distance), nearMisses: this.nearMisses,
-      heat: this.maxHeat, time: this.time, best: this.best, isBest,
+      heat: this.maxHeat, time: this.time, best: this.best, isBest, escapeBonus: this.escapeBonus,
     });
     this.audio.setMusicIntensity(0, false);
   }
@@ -443,6 +520,9 @@ export class Game {
     }
     fx.sparks.update(dt);
     fx.smoke.update(dt);
+    // ヘリ：手配レベル 2 から、追跡中に上空へ来る（見失うと最後に見た場所を探す）
+    const pol = this.police;
+    this.heli.update(dt, B, (this.state === 'playing' || this.state === 'wrecking') && this.heat >= 2 && pol.engaged, pol.known, pol.lastSeen);
 
     // 見た目の同期
     syncCarModel(P.model, B, dt);

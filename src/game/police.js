@@ -1,6 +1,12 @@
 // 警察車両の AI：追跡・先回り・体当たり・道路に沿った経路選択
-// 経路：目標が見通せれば直行。見通せなければ、道路のつながり（map.js）でプレイヤーまでの道のりを求め、
-//       「見通せる交差点」のうち「そこまでの距離 + そこからプレイヤーまでの道のり」が最小のものを経由点にする。
+// 経路：目標が見通せれば直行。見通せなければ、道路のつながり（map.js）で目標までの道のりを求め、
+//       「見通せる交差点」のうち「そこまでの距離 + そこから目標までの道のり」が最小のものを経由点にする。
+// 2026-12-18（追跡の迫力）：
+//  ・役割：chase（後ろから追う・体当たり）／flank（横に並んで横から体当たり）／intercept（道の先へ回り込み、正面で道をふさぐ＝挟み撃ち）
+//  ・見つかっているか：どれかの警察から見える（近い、または見通せる）間は「追跡中」。見えなくなって少したつと
+//    「見失った」になり、最後に見た場所の周りを探す。離れたまま見つからない時間が続くと逃げ切り（evade が 1 になる）。
+//  ・検問：ときどき道の先に、パトカー 2〜3 台を道を横切る向きに止めておく。通り過ぎると追跡に加わる。
+//  ・路地は道路のつながりに入っていないので、警察は路地へは経路を引かない（プレイヤーの逃げ道。前のまま）。
 import * as THREE from 'three';
 import { POLICE_BASE } from '../config.js';
 import { getMap } from '../world/map.js';
@@ -12,6 +18,7 @@ import { clamp, wrapAngle, rand } from '../util.js';
 class Unit {
   constructor(scene) {
     this.body = new CarBody({ ...POLICE_BASE });
+    this.baseMass = this.body.mass;
     this.model = createCarModel({ type: 'sedan', role: 'police' });
     scene.add(this.model.group);
     this.active = false;
@@ -24,24 +31,37 @@ export class PoliceManager {
   constructor(scene) {
     this.scene = scene;
     this.pool = [];
-    for (let i = 0; i < 12; i++) this.pool.push(new Unit(scene));
+    for (let i = 0; i < 13; i++) this.pool.push(new Unit(scene));
     this.units = [];
     this.spawnTimer = 0;
-    // 近くの警察車両に割り当てる実ライト（数を固定してシェーダー再コンパイルを防ぐ）
+    // 近くの警察車両に割り当てる実ライト（数を固定してシェーダー再コンパイルを防ぐ）。周りのビルの壁に赤・青が映る
     this.lights = [];
     for (let i = 0; i < 3; i++) {
-      const l = new THREE.PointLight(0xff0000, 0, 34, 1.6);
+      const l = new THREE.PointLight(0xff0000, 0, 44, 1.5);
       scene.add(l);
       this.lights.push(l);
     }
     this.time = 0;
+    this.events = [];
+    this.lastSeen = { x: 0, z: 0 };
   }
 
   reset() {
-    for (const u of this.units) { u.active = false; u.model.group.visible = false; }
+    for (const u of this.units) { u.active = false; u.model.group.visible = false; u.parked = false; u.body.mass = u.baseMass; }
     this.units = [];
     this.spawnTimer = 1.5;
     for (const l of this.lights) l.intensity = 0;
+    this.known = true; // 警察がプレイヤーの居場所を知っているか
+    this.seen = false; // 今この瞬間に見えているか
+    this.engaged = false; // 一度でも見つかったか（逃げ切りの判定はここから）
+    this.unseenT = 0;
+    this.lostShown = false;
+    this.evade = 0; // 逃げ切りのゲージ（1 で逃げ切り）
+    this.blockT = 22; // 次の検問までの時間（手配レベル 2 から）
+    this.cutT = 10; // 次に「前へ回り込む車」を作るまでの時間
+    this.roadblock = null;
+    this.events.length = 0;
+    this.field = null; this.fieldAhead = null; this.ahead = null;
   }
 
   spawn(player, diff, near = false, forceAhead = false) {
@@ -57,34 +77,54 @@ export class PoliceManager {
       const s = snapToLane(px, pz, player.x, player.z);
       if (solidAt(s.x, s.z, 2.5)) continue;
       if (this.units.some((o) => Math.hypot(o.body.x - s.x, o.body.z - s.z) < 14)) continue;
-      u.body.reset(s.x, s.z, s.heading);
+      this.activate(u, s.x, s.z, s.heading, diff);
       const sp = diff.policeSpeed * 0.6;
       u.body.vx = Math.sin(s.heading) * sp; u.body.vz = Math.cos(s.heading) * sp;
-      u.body.p.maxSpeed = diff.policeSpeed;
-      u.active = true;
-      u.model.group.visible = true;
-      u.wp = { x: player.x, z: player.z }; u.direct = true;
-      u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3);
-      u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999;
-      u.lightPhase = Math.random();
-      this.units.push(u);
-      syncCarModel(u.model, u.body, 0.016);
+      u.role = ahead ? 'intercept' : this.pickRole(diff);
       return u;
     }
     return null;
   }
 
-  despawn(u) {
-    u.active = false;
-    u.model.group.visible = false;
-    this.units.splice(this.units.indexOf(u), 1);
+  activate(u, x, z, heading, diff) {
+    u.body.reset(x, z, heading);
+    u.body.mass = u.baseMass;
+    u.body.p.maxSpeed = diff.policeSpeed;
+    u.active = true;
+    u.parked = false;
+    u.model.group.visible = true;
+    u.wp = { x, z }; u.direct = true;
+    u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = '';
+    u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999; u.losT = 0; u.los = false;
+    u.searchT = 0; u.sx = x; u.sz = z; u.blocking = false; u.role = 'chase';
+    u.lightPhase = Math.random();
+    this.units.push(u);
+    syncCarModel(u.model, u.body, 0.016);
   }
 
-  plan(u, tx, tz) {
+  // 役割を選ぶ：横から体当たりする車は多くて 2 台（追手の強さで出やすさが変わる）
+  pickRole(diff) {
+    const flank = this.units.filter((o) => o.role === 'flank').length;
+    if (flank < (diff.d > 0.2 ? 2 : 1) && Math.random() < diff.flankChance) return 'flank';
+    return 'chase';
+  }
+
+  despawn(u) {
+    u.active = false;
+    u.parked = false;
+    u.body.mass = u.baseMass;
+    u.model.group.visible = false;
+    this.units.splice(this.units.indexOf(u), 1);
+    if (this.roadblock) {
+      this.roadblock.units = this.roadblock.units.filter((o) => o !== u);
+      if (!this.roadblock.units.length) this.roadblock = null;
+    }
+  }
+
+  plan(u, tx, tz, field) {
     const b = u.body;
     if (lineClear(b.x, b.z, tx, tz, 1.4)) return { x: tx, z: tz, direct: true };
     const map = getMap();
-    const field = this.field;
     const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
     const cands = [];
     for (const n of map.nodesNear(b.x, b.z, 2)) {
@@ -99,39 +139,241 @@ export class PoliceManager {
     return { x: tx, z: tz, direct: true };
   }
 
+  // 道路のつながりに沿って、(x, z) から速度の向きへ D m 先の道路の中心の点（交差点ではいちばんまっすぐな道を選ぶ）
+  roadAhead(x, z, vx, vz, D) {
+    const m = getMap();
+    const q = m.nearestEdge(x, z);
+    if (!q) return null;
+    let e = q.e;
+    let dir = vx * e.dx + vz * e.dz >= 0 ? 1 : -1;
+    if (e.oneWay) dir = 1;
+    let along = dir > 0 ? q.t : e.len - q.t;
+    let rest = D;
+    for (let k = 0; k < 14; k++) {
+      const left = e.len - along;
+      if (rest <= left) {
+        const t = dir > 0 ? along + rest : e.len - along - rest;
+        const A = m.nodes[e.a];
+        return { x: A.x + e.dx * t, z: A.z + e.dz * t, dx: e.dx * dir, dz: e.dz * dir, e, t };
+      }
+      rest -= left;
+      const N = dir > 0 ? e.b : e.a;
+      const fx = e.dx * dir, fz = e.dz * dir;
+      let best = null, bd = -2;
+      for (const id of m.nodes[N].edges) {
+        const e2 = m.edges[id];
+        if (e2 === e || (e2.oneWay && e2.a !== N)) continue;
+        const d2 = e2.a === N ? 1 : -1;
+        const dot = e2.dx * d2 * fx + e2.dz * d2 * fz;
+        if (dot > bd) { bd = dot; best = { e: e2, dir: d2 }; }
+      }
+      if (!best || bd < -0.3) return null;
+      e = best.e; dir = best.dir; along = 0;
+    }
+    return null;
+  }
+
+  // 検問：道の先（140〜230m）の、交差点から離れた直線の途中に、パトカーを道を横切る向きに止める
+  tryRoadblock(P, diff) {
+    if (P.speed < 18) return false;
+    for (const D of [175, 205, 150, 230]) {
+      const r = this.roadAhead(P.x, P.z, P.vx, P.vz, D);
+      if (!r || r.e.oneWay || r.e.kind === 'ring') continue;
+      if (r.t < 16 || r.e.len - r.t < 16) continue; // 交差点のすぐそばは避ける
+      const w = r.e.width;
+      const nx = -r.dz, nz = r.dx; // 道を横切る向き
+      const n = diff.heat >= 4 && w < 21 ? 3 : 2;
+      const offs = n === 2 ? [-w * 0.26, w * 0.26] : [-w * 0.33, 0, w * 0.33];
+      const spots = offs.map((o) => ({ x: r.x + nx * o, z: r.z + nz * o }));
+      if (spots.some((s) => solidAt(s.x, s.z, 2))) continue;
+      if (Math.hypot(r.x - P.x, r.z - P.z) < 110) continue;
+      // 空きが足りなければ、後ろに離れている車から片付ける（検問のぶん台数が増えすぎないように）
+      const limit = diff.policeCount + 1;
+      const fwdX = Math.sin(P.heading), fwdZ = Math.cos(P.heading);
+      const behindFar = this.units.filter((o) => !o.parked).sort((a, b) =>
+        ((a.body.x - P.x) * fwdX + (a.body.z - P.z) * fwdZ) - ((b.body.x - P.x) * fwdX + (b.body.z - P.z) * fwdZ));
+      while ((this.units.length + n > limit || this.pool.filter((p) => !p.active).length < n) && behindFar.length) this.despawn(behindFar.shift());
+      if (this.pool.filter((p) => !p.active).length < n) return false;
+      const rb = { x: r.x, z: r.z, dx: r.dx, dz: r.dz, w, units: [], side: 1, t: 0, hit: false };
+      for (const s of spots) {
+        const u = this.pool.find((p) => !p.active);
+        const h = Math.atan2(nx, nz) + rand(-0.35, 0.35) + (Math.random() < 0.5 ? Math.PI : 0);
+        this.activate(u, s.x, s.z, h, diff);
+        u.parked = true;
+        u.body.mass = 3.2; // 止まっている車は重い（ぶつかるとこちらが弾かれる）
+        u.role = 'chase';
+        rb.units.push(u);
+      }
+      // プレイヤーがどちら側から来るか（道の向きに沿った位置の符号）
+      rb.side = Math.sign((P.x - r.x) * r.dx + (P.z - r.z) * r.dz) || -1;
+      this.roadblock = rb;
+      this.events.push({ type: 'roadblock' });
+      return true;
+    }
+    return false;
+  }
+
+  updateRoadblock(dt, P) {
+    const rb = this.roadblock;
+    if (!rb) return;
+    rb.t += dt;
+    const lon = (P.x - rb.x) * rb.dx + (P.z - rb.z) * rb.dz;
+    const lat = (P.x - rb.x) * -rb.dz + (P.z - rb.z) * rb.dx;
+    for (const u of rb.units) if (u.hitPlayer) rb.hit = true;
+    // 検問の線を越えた（車の間・横をすり抜けた）
+    if (Math.sign(lon) === -rb.side && Math.abs(lon) < 12 && !rb.crossed) {
+      rb.crossed = true;
+      if (Math.abs(lat) < rb.w / 2 + 4) this.events.push({ type: 'roadblockRun', clean: !rb.hit });
+    }
+    const d = Math.hypot(P.x - rb.x, P.z - rb.z);
+    // 通り過ぎて離れたら、止めていた車も追跡に加わる。放っておかれたら片付ける
+    if ((rb.crossed && d > 22) || rb.t > 32 || (d > 260 && rb.t > 6)) {
+      for (const u of rb.units) { u.parked = false; u.body.mass = u.baseMass; u.reverse = 0.6; }
+      if (d > 260) for (const u of [...rb.units]) this.despawn(u);
+      this.roadblock = null;
+    }
+  }
+
+  countNear(x, z, r) {
+    let n = 0;
+    for (const u of this.units) if (Math.hypot(u.body.x - x, u.body.z - z) < r) n++;
+    return n;
+  }
+
   update(dt, player, diff, onContact) {
     this.time += dt;
     const P = player.body;
-    // 台数の管理
+    const map = getMap();
+    // ── 見つかっているか（近い／見通せる） ──
+    let seen = false, nearest = Infinity;
+    for (const u of this.units) {
+      const d = Math.hypot(P.x - u.body.x, P.z - u.body.z);
+      u.dist = d;
+      nearest = Math.min(nearest, d);
+      if (d < 48) { seen = true; u.los = true; continue; }
+      if (d > 175) { u.los = false; continue; }
+      u.losT -= dt;
+      if (u.losT <= 0) { u.losT = 0.12 + Math.random() * 0.05; u.los = lineClear(u.body.x, u.body.z, P.x, P.z, 0.8, 3); }
+      if (u.los) seen = true;
+    }
+    this.seen = seen;
+    this.nearestDist = nearest;
+    if (seen) {
+      // 「見失った」と知らせたあとに見つかったときだけ「見つかった」と知らせる（表示がちらつかないように）
+      if (this.lostShown) { this.events.push({ type: 'spotted' }); this.lostShown = false; }
+      this.known = true; this.engaged = true; this.unseenT = 0;
+      this.lastSeen.x = P.x; this.lastSeen.z = P.z;
+      this.evade = Math.max(0, this.evade - dt * 0.6);
+    } else {
+      this.unseenT += dt;
+      if (this.known) {
+        // 見えなくなってから少しの間は、まだ追いかけられる（勢いで追う）
+        this.lastSeen.x = P.x + P.vx * 0.9; this.lastSeen.z = P.z + P.vz * 0.9;
+        if (this.unseenT > 1.4) this.known = false;
+      }
+      if (this.engaged && !this.lostShown && this.unseenT > 3) { this.lostShown = true; this.events.push({ type: 'lost' }); }
+      // 逃げ切り：離れたまま見つからない時間が続く
+      if (this.engaged && diff.canEvade && nearest > diff.evadeDist) this.evade = Math.min(1, this.evade + dt / diff.evadeTime);
+    }
+    const known = this.known;
+
+    // ── 台数の管理（見失っている間は増やさない） ──
     this.spawnTimer -= dt;
-    if (this.units.length < diff.policeCount && this.spawnTimer <= 0) {
+    if (known && this.units.length < diff.policeCount && this.spawnTimer <= 0) {
       this.spawn(P, diff);
       this.spawnTimer = diff.spawnInterval;
     }
+    // ── 検問 ──
+    this.blockT -= dt;
+    if (this.blockT <= 0) {
+      this.blockT = 6;
+      if (known && diff.heat >= 2 && !this.roadblock && this.tryRoadblock(P, diff)) this.blockT = rand(32, 50) / diff.chase;
+    }
+    this.updateRoadblock(dt, P);
+    // 挟み撃ち：前へ回り込む車がいなければ、ときどき後ろに離れた車を 1 台、道の先へ回り込ませる（画面の外で）
+    this.cutT -= dt;
+    if (this.cutT <= 0) {
+      this.cutT = rand(7, 11) / diff.chase;
+      if (known && diff.heat >= 2 && P.speed > 15 && !this.units.some((o) => o.role === 'intercept')) {
+        const fx = Math.sin(P.heading), fz = Math.cos(P.heading);
+        const far = this.units.filter((o) => !o.parked && o.dist > 85 && (o.body.x - P.x) * fx + (o.body.z - P.z) * fz < 0).sort((a, b) => b.dist - a.dist)[0];
+        if (far) { this.despawn(far); const nu = this.spawn(P, diff, false, true); if (nu) nu.role = 'intercept'; }
+      }
+    }
+
     const lead = diff.lead;
-    // プレイヤーまでの道のり（すべての交差点）を 0.3 秒ごとに計算し直す
+    // 目標までの道のり（すべての交差点）を 0.3 秒ごとに計算し直す。見失っている間は最後に見た場所まで
     this.fieldT = (this.fieldT || 0) - dt;
-    if (this.fieldT <= 0 || !this.field) { this.fieldT = 0.3; this.field = getMap().distanceField(P.x, P.z); }
+    if (this.fieldT <= 0 || !this.field) {
+      this.fieldT = 0.3;
+      this.field = known ? map.distanceField(P.x, P.z) : map.distanceField(this.lastSeen.x, this.lastSeen.z);
+      // 回り込み用：プレイヤーの道の先の点と、そこまでの道のり
+      this.ahead = known && P.speed > 12 ? this.roadAhead(P.x, P.z, P.vx, P.vz, clamp(P.speed * 2.4, 45, 120)) : null;
+      this.fieldAhead = this.ahead ? map.distanceField(this.ahead.x, this.ahead.z) : null;
+    }
+    const pf = Math.hypot(P.vx, P.vz) > 3 ? Math.atan2(P.vx, P.vz) : P.heading; // プレイヤーの進む向き
+    const fX = Math.sin(pf), fZ = Math.cos(pf), lX = Math.cos(pf), lZ = -Math.sin(pf);
+
     for (let k = this.units.length - 1; k >= 0; k--) {
       const u = this.units[k];
       const b = u.body;
-      const dx = P.x - b.x, dz = P.z - b.z;
-      const d = Math.hypot(dx, dz);
-      u.dist = d;
+      const d = u.dist;
       b.p.maxSpeed = diff.policeSpeed;
+      // 検問の車は止まったまま（ぶつけられたら少し動く）
+      if (u.parked) {
+        b.step(dt, { throttle: 0, steer: 0, handbrake: true, nitro: false });
+        resolveBuildings(b, u.contact);
+        continue;
+      }
       // 遠すぎたら再配置
       if (d > 300) { this.despawn(u); continue; }
-      // 大きく引き離されたら、前方へ回り込ませる（画面外で再配置）
-      const behind = (b.x - P.x) * Math.sin(P.heading) + (b.z - P.z) * Math.cos(P.heading) < 0;
-      if (d > 130 && behind) u.behindT += dt; else u.behindT = Math.max(0, u.behindT - dt);
+      const rx = b.x - P.x, rz = b.z - P.z;
+      const lon = rx * fX + rz * fZ; // プレイヤーの前（+）・後ろ（-）
+      const lat = rx * lX + rz * lZ; // プレイヤーの横
+      // 大きく引き離されたら、前方へ回り込ませる（画面外で再配置）。見失っている間はしない
+      const behind = lon < 0;
+      if (known && d > 130 && behind) u.behindT += dt; else u.behindT = Math.max(0, u.behindT - dt);
       if (u.behindT > diff.leapTime) { this.despawn(u); this.spawn(P, diff, false, true); continue; }
-      // 目標：プレイヤーの未来位置（先回り）
-      const l = d < 26 ? 0.12 : lead * clamp(d / 60, 0.25, 1);
-      const tx = P.x + P.vx * l, tz = P.z + P.vz * l;
+
+      // ── 目標の点を役割で決める ──
+      let tx, tz, field = this.field, speedCap = Infinity;
+      u.blocking = false;
+      if (!known) {
+        // 見失った：最後に見た場所の周りを探す
+        u.searchT -= dt;
+        if (u.searchT <= 0) {
+          u.searchT = rand(3, 5);
+          const a = rand(0, Math.PI * 2), r = rand(0, 45);
+          u.sx = this.lastSeen.x + Math.sin(a) * r; u.sz = this.lastSeen.z + Math.cos(a) * r;
+        }
+        tx = u.sx; tz = u.sz;
+        speedCap = diff.policeSpeed * 0.7;
+      } else {
+        const l = d < 26 ? 0.12 : lead * clamp(d / 60, 0.25, 1);
+        tx = P.x + P.vx * l; tz = P.z + P.vz * l;
+        if (u.role === 'flank' && d < 42 && P.speed > 10) {
+          // 横に並ぶ → 横から体当たり
+          const side = Math.sign(lat) || 1;
+          if (u.ram > 0 && u.ramKind === 'side') { tx = P.x + P.vx * 0.12; tz = P.z + P.vz * 0.12; }
+          else {
+            tx = P.x + lX * side * 4.3 + fX * (3 + P.speed * 0.3);
+            tz = P.z + lZ * side * 4.3 + fZ * (3 + P.speed * 0.3);
+            if (Math.abs(lon) < 5 && Math.abs(lat) < 9 && u.ramCd <= 0) { u.ram = 0.6; u.ramKind = 'side'; u.ramCd = 4 - diff.aggression * 1.5; }
+          }
+        } else if (u.role === 'intercept' && P.speed > 12) {
+          if (lon < -12) u.role = 'chase'; // 追い越された → 後ろから追う
+          else if (lon > 6 && d < 80) {
+            // 前に回り込めた：正面から道をふさぐ（後ろの車と挟み撃ち）
+            tx = P.x; tz = P.z;
+            speedCap = 20;
+            u.blocking = d < 55;
+          } else if (this.ahead) { tx = this.ahead.x; tz = this.ahead.z; field = this.fieldAhead; }
+        }
+      }
       u.replan -= dt;
       if (u.replan <= 0) {
         u.replan = 0.2 + Math.random() * 0.12;
-        const w = this.plan(u, tx, tz);
+        const w = this.plan(u, tx, tz, field);
         u.wp = w; u.direct = w.direct;
       }
       const wx = u.direct ? tx : u.wp.x, wz = u.direct ? tz : u.wp.z;
@@ -143,18 +385,28 @@ export class PoliceManager {
       const dw = Math.hypot(wx - b.x, wz - b.z);
       if (Math.abs(diffA) > 0.8 && vF > 20) throttle = -0.7;
       else if (!u.direct && dw < 32 && vF > 24) throttle = -0.4;
+      if (vF > speedCap) throttle = Math.min(throttle, -0.5);
       // 体当たり
       u.ramCd -= dt;
       let boost = 1;
-      if (d > 110) boost = 1.25; // 画面外では追いつく
-      if (u.ram > 0) { u.ram -= dt; boost = 1.32; throttle = 1; }
-      else if (d < 32 && Math.abs(diffA) < 0.45 && u.ramCd <= 0 && Math.random() < diff.aggression * dt * 4) {
-        u.ram = 1.3; u.ramCd = 4.5 - diff.aggression * 2;
+      if (known && d > 110) boost = 1.25; // 画面外では追いつく
+      if (u.role === 'flank' && known && lon < 2 && d < 60) boost = Math.max(boost, 1.3); // 横に並ぶために追いつく
+      if (u.ram > 0) { u.ram -= dt; boost = u.ramKind === 'side' ? 1.25 : 1.32; throttle = 1; }
+      else if (known && d < 32 && Math.abs(diffA) < 0.45 && u.ramCd <= 0 && Math.random() < diff.aggression * dt * 4) {
+        u.ram = 1.3; u.ramCd = 4.5 - diff.aggression * 2; u.ramKind = 'rear';
+      }
+      // 正面で道をふさぐ：ブレーキをかけながら道を横切る向きへ
+      if (u.blocking && u.ram <= 0) {
+        const perp = pf + Math.PI / 2;
+        const a1 = wrapAngle(perp - b.heading), a2 = wrapAngle(perp + Math.PI - b.heading);
+        const a = Math.abs(a1) < Math.abs(a2) ? a1 : a2;
+        steer = clamp(-a * 2.5, -1, 1);
+        throttle = vF > 3 ? -1 : 0.15;
       }
       // 後ろ向きで低速 → バックで向きを変える
-      if (Math.abs(diffA) > 2.2 && Math.abs(vF) < 7 && u.reverse <= 0) u.reverse = 0.9;
+      if (!u.blocking && Math.abs(diffA) > 2.2 && Math.abs(vF) < 7 && u.reverse <= 0) u.reverse = 0.9;
       // スタック検知
-      if (Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > 1.0) { u.reverse = 0.9; u.stuck = 0; this.stuckEvents = (this.stuckEvents || 0) + 1; } }
+      if (!u.blocking && Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > 1.0) { u.reverse = 0.9; u.stuck = 0; this.stuckEvents = (this.stuckEvents || 0) + 1; } }
       else u.stuck = Math.max(0, u.stuck - dt);
       if (u.reverse > 0) {
         u.reverse -= dt;
@@ -182,16 +434,20 @@ export class PoliceManager {
       u.model.lightbar.red.color.setRGB(4 * redOn, 0.02 * redOn, 0.03 * redOn);
       u.model.lightbar.blue.color.setRGB(0.02 * blueOn, 0.15 * blueOn, 3.2 * blueOn);
       u.redOn = redOn; u.blueOn = blueOn;
+      u.camDist = Math.hypot(u.body.x - camPos.x, u.body.z - camPos.z);
       sorted.push(u);
     }
-    sorted.sort((a, b) => Math.hypot(a.body.x - camPos.x, a.body.z - camPos.z) - Math.hypot(b.body.x - camPos.x, b.body.z - camPos.z));
+    sorted.sort((a, b) => a.camDist - b.camDist);
+    this.byCam = sorted;
     this.lights.forEach((l, i) => {
       const u = sorted[i];
       if (!u) { l.intensity = 0; return; }
-      l.position.set(u.body.x, 2.6, u.body.z);
+      l.position.set(u.body.x, 3.0, u.body.z);
       const red = u.redOn > u.blueOn;
       l.color.setRGB(red ? 1 : 0.1, red ? 0.05 : 0.25, red ? 0.05 : 1);
-      l.intensity = 60 * Math.max(u.redOn, u.blueOn);
+      // 近いほど強く：周りのビルの壁に赤・青がはっきり映る
+      const near = clamp(1 - u.camDist / 60, 0, 1);
+      l.intensity = (60 + 70 * near) * Math.max(u.redOn, u.blueOn);
     });
   }
 

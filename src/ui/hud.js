@@ -11,6 +11,7 @@ export class HUD {
       score: $('score'), dist: $('dist'), best: $('best'), speed: $('speed'), gear: $('gear'),
       arc: $('speed-arc'), nitro: $('nitro-fill'), health: $('health-fill'), healthTxt: $('health-txt'),
       stars: $('stars'), cops: $('cops'), popups: $('popups'), bust: $('bust'), bustFill: $('bust-fill'),
+      evade: $('evade'), evadeFill: $('evade-fill'), evadeLabel: $('evade-label'),
       titleBest: $('title-best'), heatFill: $('heat-fill'), hint: $('hint'), count: $('countdown'), mute: $('mute'), damage: $('damage-vignette'),
     };
     this.map = $('minimap');
@@ -46,7 +47,9 @@ export class HUD {
     this.el.hud.classList.remove('show');
     const o = this.el.over;
     $('go-reason').textContent = s.reason;
-    $('go-reason').className = s.reason === 'BUSTED' ? 'busted' : 'wrecked';
+    $('go-reason').className = s.reason === 'BUSTED' ? 'busted' : s.reason === 'ESCAPED' ? 'escaped' : 'wrecked';
+    $('go-escape').style.display = s.reason === 'ESCAPED' ? 'block' : 'none';
+    $('go-escape').textContent = s.reason === 'ESCAPED' ? `逃げ切りボーナス +${fmt(s.escapeBonus || 0)}` : '';
     $('go-score').textContent = fmt(s.score);
     $('go-dist').textContent = `${fmt(s.distance)} m`;
     $('go-near').textContent = s.nearMisses;
@@ -97,9 +100,20 @@ export class HUD {
     }
     this.el.cops.textContent = `${g.police.units.length}`;
     this.el.heatFill.style.width = `${Math.round((g.heatProgress || 0) * 100)}%`;
-    const bust = Math.min(1, g.bustT / 3);
+    const bust = Math.min(1, g.bust || 0);
     this.el.bust.classList.toggle('show', bust > 0.02);
     this.el.bustFill.style.width = `${bust * 100}%`;
+    // 逃げ切りのゲージ：見つからずに離れている間たまる
+    const pol = g.police, ev = pol.evade || 0;
+    const showEv = g.state === 'playing' && pol.engaged && (!pol.known || ev > 0.02);
+    this.el.evade.classList.toggle('show', showEv);
+    if (showEv) {
+      const far = pol.nearestDist > 80;
+      const label = pol.seen ? 'SPOTTED' : far ? 'EVADING…' : 'HIDDEN — GET FARTHER';
+      if (this.el.evadeLabel.textContent !== label) this.el.evadeLabel.textContent = label;
+      this.el.evade.classList.toggle('seen', pol.seen);
+      this.el.evadeFill.style.width = `${Math.round(ev * 100)}%`;
+    }
     this.el.damage.classList.toggle('low', hp < 30);
     this.drawMinimap(g);
   }
@@ -129,6 +143,11 @@ export class HUD {
     for (const t of g.traffic.cars) if (t.active) { c.fillRect(t.body.x - 2, t.body.z - 2, 4, 4); }
     // アイテム
     for (const it of g.pickups.items) if (it.active) { c.fillStyle = it.kind === 'repair' ? '#4dff8a' : '#3ff0ff'; c.fillRect(it.x - 4, it.z - 4, 8, 8); }
+    // 見失われている間：警察が探している場所（最後に見られた場所）
+    if (g.police.engaged && !g.police.known) {
+      c.strokeStyle = 'rgba(255,80,110,0.7)'; c.lineWidth = 3;
+      c.beginPath(); c.arc(g.police.lastSeen.x, g.police.lastSeen.z, 30, 0, Math.PI * 2); c.stroke();
+    }
     // 警察
     const blink = Math.floor(performance.now() / 160) % 2;
     for (const u of g.police.units) {

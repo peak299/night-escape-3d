@@ -57,6 +57,12 @@
   #bust .bar { height: 6px; background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; margin-top: 4px; }
   #bust-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3a7bff, #ff3050); }
   #bust .label { color: #ff6a80; opacity: 1; animation: starflash .4s steps(2) infinite; }
+  #evade { margin: 8px auto 0; width: 220px; opacity: 0; transition: opacity .3s; }
+  #evade.show { opacity: 1; }
+  #evade .bar { height: 6px; background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+  #evade-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3ff0ff, #7dffcf); box-shadow: 0 0 8px #3ff0ff; }
+  #evade .label { color: #7dffe9; opacity: 1; }
+  #evade.seen .label { color: #ff6a80; }
   .heatbar { width: 150px; height: 3px; margin: 4px auto 0; background: rgba(255,255,255,.15); }
   #heat-fill { height: 100%; width: 0; background: linear-gradient(90deg, #3a7bff, #ff3050); box-shadow: 0 0 6px #ff3050; transition: width .3s; }
   #countdown { position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 120px; font-weight: 900; font-style: italic; opacity: 0;
@@ -104,6 +110,8 @@
   #go-reason { font-size: clamp(48px, 8vw, 92px); font-weight: 900; font-style: italic; letter-spacing: .1em; line-height: 1; }
   #go-reason.wrecked { color: #ff5a3c; text-shadow: 0 0 16px #ff3010, 0 0 40px #a01000; }
   #go-reason.busted { color: #fff; text-shadow: 0 0 14px #ff3050, 0 0 34px #3a7bff; }
+  #go-reason.escaped { color: #c8fff4; text-shadow: 0 0 14px #3ff0ff, 0 0 38px #20e3a0; }
+  #go-escape { margin-top: 6px; color: #7dffcf; font-size: 14px; letter-spacing: .14em; display: none; }
   #go-record { display: none; margin-top: 10px; color: var(--gold); font-weight: 900; letter-spacing: .3em; text-shadow: 0 0 12px var(--gold); animation: pulse 1s infinite; }
   #go-score { font-size: 60px; margin-top: 16px; text-shadow: 0 0 16px rgba(255,63,180,.8); }
   .stats { display: grid; grid-template-columns: repeat(4, auto); gap: 6px 26px; margin-top: 18px; justify-content: center; }
@@ -156,11 +164,12 @@
     <div class="heatbar"><div id="heat-fill"></div></div>
     <div class="copline">PURSUIT UNITS <span id="cops" class="num">0</span></div>
     <div id="bust"><div class="label">BUSTED…</div><div class="bar"><div id="bust-fill"></div></div></div>
+    <div id="evade"><div class="label" id="evade-label">EVADING</div><div class="bar"><div id="evade-fill"></div></div></div>
   </div>
   <canvas id="minimap" width="170" height="170"></canvas>
   <div id="popups"></div>
   <div id="countdown"></div>
-  <div id="hint">SPACE ニトロ　·　SHIFT ドリフト　·　車のすぐ横をすり抜けるとボーナス！</div>
+  <div id="hint">SPACE ニトロ　·　SHIFT ドリフト　·　車のすぐ横をすり抜けるとボーナス！　·　警察から離れて見つからずにいると逃げ切り</div>
   <div class="bl">
     <div class="label">HULL</div>
     <div class="bar2"><div id="health-fill" class="fill"></div><span id="health-txt" class="num">100</span></div>
@@ -184,6 +193,7 @@
 <div id="gameover" class="layer">
   <div class="panel">
     <div id="go-reason" class="wrecked">WRECKED</div>
+    <div id="go-escape"></div>
     <div id="go-record">NEW RECORD!</div>
     <div class="label" style="margin-top:14px">SCORE</div>
     <div id="go-score" class="num">0</div>

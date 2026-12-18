@@ -121,7 +121,8 @@ export class ArcadeBody {
 
     // ── 前後（アクセル・ブレーキ・空気抵抗） ──
     const boost = input.boost || 1;
-    const maxV = input.nitro ? p.nitroSpeed : p.maxSpeed * boost;
+    // cap：ぶつかった直後などに最高速を下げる倍率（ゲームから渡す。無ければ 1）
+    const maxV = (input.nitro ? p.nitroSpeed : p.maxSpeed * boost) * (input.cap || 1);
     const thr = input.throttle || 0;
     let accel = 0;
     this.braking = false;

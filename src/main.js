@@ -87,7 +87,7 @@ if (FLAGS.inject === 'nan') injectNaN(camera);
 // パトカーの 3D モデルを読み込む（失敗したら自作のパトカー）。?nocopmodel で失敗時の動作を試せる
 setCopTemplate(await loadCopTemplate(params.has('nocopmodel') ? 'missing.glb' : copModelUrl));
 const game = new Game({ scene, audio, hud, input, fx });
-const tuning = new TuningPanel(game.player.body.t, () => game.player.body);
+const tuning = new TuningPanel(game.player.body.t, () => game.player.body, game.gtune);
 
 const size = new THREE.Vector2();
 const post = createPost(renderer, scene, camera, innerWidth * pixelRatio, innerHeight * pixelRatio, FLAGS);
@@ -129,6 +129,7 @@ function applyQuality(level, show) {
   post.bloom.enabled = Q.bloom && FLAGS.bloom;
   usePost = Q.post && FLAGS.post;
   city.setQuality(level);
+  game.heli.setEnabled(level === 'high' && FLAGS.heli); // ヘリは画質「高」だけ
   if (!FLAGS.props) for (const m of Object.values(city.props.mesh)) m.visible = false;
   resize();
   const lab = document.getElementById('q-label');
@@ -203,19 +204,21 @@ function frame(now) {
   sky.userData.update(camera, elapsed);
   game.police.sync(rawDt, camera.position);
 
-  // 音
+  // 音：近い 2 台のサイレン（左右の位置と、近づく速さで音程が変わる）
   const playing = game.state === 'playing';
-  const near = game.police.nearest(camera.position.x, camera.position.z);
-  let pan = 0;
-  if (near.unit) {
-    const dx = near.unit.body.x - camera.position.x, dz = near.unit.body.z - camera.position.z;
-    const yaw = chase.yaw;
-    pan = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / Math.max(1, near.dist) * -1;
+  const cx = camera.position.x, cz = camera.position.z, yaw = chase.yaw;
+  const sirenList = [];
+  for (const u of (game.police.byCam || []).slice(0, 2)) {
+    const dx = u.body.x - cx, dz = u.body.z - cz, d = Math.max(1, Math.hypot(dx, dz));
+    const pan = (dz * Math.sin(yaw) - dx * Math.cos(yaw)) / d; // 正 = 右
+    const vr = -(dx * (u.body.vx - B.vx) + dz * (u.body.vz - B.vz)) / d; // 正 = 近づいている
+    sirenList.push({ dist: d, pan, vr, u });
   }
   audio.updateEngine(B.speed, Math.max(0, B.throttle), game.player.nitroOn, game.state !== 'title');
   audio.updateSkid(playing || game.state === 'wrecking' ? Math.max(0, (B.slip - 4.5) / 6) * Math.min(1, B.speed / 10) : 0);
-  audio.updateSiren(near.dist, pan, game.heat, game.state !== 'title');
+  audio.updateSiren(sirenList, game.heat, game.state !== 'title');
   audio.updateNitro(game.player.nitroOn);
+  audio.updateHeli(game.heli.distTo(cx, cz), game.heli.active && game.state !== 'title');
 
   // ポストエフェクトのパラメータ
   const u = post.final.uniforms;
@@ -224,6 +227,13 @@ function frame(now) {
   u.uFlash.value = game.flash * 0.6;
   u.uDamage.value = playing ? Math.max(0, 1 - game.player.health / 35) : 0;
   post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
+  // いちばん近いパトカーの赤・青の光を、画面の端ににじませる（45m 以内）
+  const s0 = sirenList[0];
+  const sk = s0 && game.state !== 'title' ? Math.pow(Math.max(0, 1 - s0.dist / 45), 1.5) * 0.42 * Math.max(s0.u.redOn, s0.u.blueOn) : 0;
+  const red = s0 && s0.u.redOn > s0.u.blueOn;
+  const wl = s0 ? Math.min(1, Math.max(0.15, 0.55 - s0.pan * 0.6)) : 0, wr = s0 ? Math.min(1, Math.max(0.15, 0.55 + s0.pan * 0.6)) : 0;
+  u.uSirenL.value.setRGB((red ? 1 : 0.08) * sk * wl, (red ? 0.04 : 0.2) * sk * wl, (red ? 0.05 : 1) * sk * wl);
+  u.uSirenR.value.setRGB((red ? 1 : 0.08) * sk * wr, (red ? 0.04 : 0.2) * sk * wr, (red ? 0.05 : 1) * sk * wr);
 
   if (game.state === 'playing' || game.state === 'wrecking' || game.state === 'countdown') hud.update(game);
   tuning.update();
@@ -317,6 +327,7 @@ window.__NE = {
       health: Math.round(game.player.health), nitro: Math.round(game.player.nitro), police: game.police.units.length, heat: game.heat,
       drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pos: [Math.round(B.x), Math.round(B.z)],
       nearestCop: Math.round(game.police.nearest(B.x, B.z).dist), glError: renderer.getContext().getError(),
+      known: game.police.known, evade: +game.police.evade.toFixed(2), bust: +game.bust.toFixed(2), roles: game.police.units.map((x) => (x.parked ? 'P' : x.role[0])).join(''), heli: game.heli.active,
     };
   },
   debugSkip(sec) { game.time += sec; },
