@@ -209,7 +209,7 @@ export class Props {
 
   // 品質「低」では細かい小物を省く
   setDetail(level) {
-    const low = level === 'low';
+    const low = level === 'low' || level === 'min';
     for (const k of ['bin', 'hydrant', 'antenna', 'shadow', 'cone']) this.mesh[k].visible = !low;
   }
 

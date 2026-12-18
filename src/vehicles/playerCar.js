@@ -142,6 +142,10 @@ function capFrom(ring, normalZ) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
+  // 平らなふたなので、法線はすべて同じ向きにする（三角形に使われない頂点の法線が 0 のままだと、GPU によっては NaN になる）
+  const nrm = g.attributes.normal;
+  const nz = nrm.getZ(1) >= 0 ? 1 : -1;
+  for (let k = 0; k < nrm.count; k++) nrm.setXYZ(k, 0, 0, nz);
   return g;
 }
 

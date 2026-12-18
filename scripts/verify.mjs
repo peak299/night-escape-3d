@@ -42,6 +42,7 @@ try {
     const t = m.text();
     if (m.type() === 'error') errors.push(t);
     else if (m.type() === 'warning' && /\[cop model\]/.test(t)) errors.push(t); // パトカーの GLB が読めず自作モデルに戻った
+    else if (m.type() === 'warning' && /\[gfx\]/.test(t)) errors.push(t); // 黒画面の安全装置が画質を下げた
     else if (m.type() === 'warning' && /WebGL|GL_|THREE|shader/i.test(t)) warnings.push(t);
   });
   page.on('pageerror', (e) => errors.push('pageerror: ' + (e.stack || e.message)));
@@ -52,6 +53,13 @@ try {
   console.log('GL:', JSON.stringify(gl));
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/01-title.png` });
+  // 描画結果が全面黒でないこと（平均の明るさと、黒でない画素の割合）
+  const checkLit = async (label) => {
+    const m = await page.evaluate(() => window.__NE.measure());
+    console.log(`BRIGHTNESS ${label}: mean ${m.mean.toFixed(1)}, lit ${(m.litRatio * 100).toFixed(1)}%`);
+    if (m.mean < 8 || m.litRatio < 0.5) errors.push(`black frame at ${label}: mean ${m.mean.toFixed(2)}, lit ${m.litRatio.toFixed(3)}`);
+  };
+  await checkLit('title');
 
   const shots = (process.env.SHOTS || 'play').split(',');
   if (shots.includes('play')) {
@@ -62,6 +70,7 @@ try {
     await page.keyboard.down('ArrowUp');
     await page.waitForTimeout(3500);
     await page.screenshot({ path: `${OUT}/02-drive.png` });
+    await checkLit('drive');
     await page.keyboard.down('ArrowRight');
     await page.waitForTimeout(900);
     await page.keyboard.up('ArrowRight');
@@ -73,6 +82,11 @@ try {
     await page.evaluate(() => window.__NE.debugSkip && window.__NE.debugSkip(90));
     await page.waitForTimeout(3500);
     await page.screenshot({ path: `${OUT}/04-chase.png` });
+    await checkLit('chase');
+    const g = await page.evaluate(() => ({ lowered: window.__NE.guard.lowered, results: window.__NE.guard.results, shader: window.__NE.shaderErrors.length }));
+    console.log('GUARD:', JSON.stringify(g));
+    if (g.lowered.length) errors.push('guard lowered quality: ' + g.lowered.join(','));
+    if (g.shader) errors.push('shader errors: ' + g.shader);
     const st = await page.evaluate(() => window.__NE.debugState());
     console.log('STATE:', JSON.stringify(st));
     writeFileSync(`${OUT}/state.json`, JSON.stringify(st, null, 2));

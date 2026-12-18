@@ -52,6 +52,9 @@ export class WetReflection {
               wsum += w;
             }
             refl /= wsum;
+            // 映り込みのテクスチャに NaN・無限大・極端に明るい値が入っても、路面全体を壊さないようにする
+            if (any(isnan(refl)) || any(isinf(refl))) refl = vec3(0.0);
+            refl = clamp(refl, 0.0, 16.0);
             totalEmissiveRadiance += refl * uReflStrength * ${strength.toFixed(2)} * (0.08 + wet * 0.85);
           }`);
     };

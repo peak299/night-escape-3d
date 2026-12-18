@@ -140,7 +140,7 @@ export class City {
 
   // 品質の切り替え：表示する街区の範囲（低 = 5×5、標準・高 = 7×7）と小物の細かさ
   setQuality(level) {
-    this.radius = level === 'low' ? 2 : 3;
+    this.radius = level === 'low' || level === 'min' ? 2 : 3;
     this.props.setDetail(level);
     this.lastKey = '';
   }

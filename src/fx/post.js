@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { SanitizeShader, makeTarget } from '../safety.js';
 
 const FinalShader = {
   uniforms: {
@@ -61,8 +62,8 @@ const FinalShader = {
     }`,
 };
 
-export function createPost(renderer, scene, camera, w, h) {
-  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
+export function createPost(renderer, scene, camera, w, h, flags) {
+  const rt = makeTarget(w, h, flags);
   const composer = new EffectComposer(renderer, rt);
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
@@ -83,13 +84,20 @@ export function createPost(renderer, scene, camera, w, h) {
   ao.setSize = (W, H) => aoSetSize(Math.max(2, Math.floor(W / 2)), Math.max(2, Math.floor(H / 2)));
   ao.enabled = false;
   composer.addPass(ao);
+  // ブルームの前に NaN・無限大を 0 にし、明るすぎる値を抑える（1 画素の NaN が画面全体を黒くするのを防ぐ）
+  const sanitize = new ShaderPass(SanitizeShader);
+  sanitize.enabled = flags.sanitize;
+  composer.addPass(sanitize);
   const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.65, 0.5, 0.9);
+  bloom.enabled = flags.bloom;
   composer.addPass(bloom);
   const final = new ShaderPass(FinalShader);
+  final.enabled = flags.fx;
+  if (!flags.grain) final.uniforms.uGrain.value = 0;
   composer.addPass(final);
   composer.addPass(new OutputPass());
   return {
-    composer, bloom, final, renderPass, ao,
+    composer, bloom, final, renderPass, ao, sanitize,
     setSize(W, H) { composer.setSize(W, H); },
     render() { composer.render(); },
   };

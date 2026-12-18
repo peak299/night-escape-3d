@@ -12,7 +12,8 @@ import { ChaseCamera } from './camera.js';
 import { SpeedLines } from './fx/speedlines.js';
 import { Game } from './game/game.js';
 import { TuningPanel } from './ui/tuning.js';
-import { QUALITY, loadQuality, saveQuality, nextQuality } from './quality.js';
+import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, nextQuality } from './quality.js';
+import { readFlags, installShaderErrorHook, measureFrame, isBlack, glReport, note, shaderErrors, injectNaN } from './safety.js';
 import { damp } from './util.js';
 import { loadCopTemplate } from './vehicles/copModel.js';
 import { setCopTemplate } from './vehicles/carModel.js';
@@ -20,6 +21,7 @@ import copModelUrl from './assets/models/cop.glb?url';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
+const FLAGS = readFlags(params); // ?post=0 などで機能を 1 つずつ切れる（src/safety.js）
 
 const canvas = document.getElementById('c');
 let renderer;
@@ -30,7 +32,21 @@ try {
   throw e;
 }
 renderer.info.autoReset = false;
-canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); game.state === 'playing' && game.togglePause(); });
+installShaderErrorHook(renderer);
+// GPU が描けなくなった（コンテキスト喪失）とき：画質を 1 段下げて、ページを読み込み直す（同じタブで 2 回まで）
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  try { if (game.state === 'playing') game.togglePause(); } catch { /* 起動中 */ }
+  const n = Number(sessionStorage.getItem('ne3d-lost') || 0);
+  const lower = QUALITY_ORDER[Math.min(QUALITY_ORDER.length - 1, QUALITY_ORDER.indexOf(quality) + 1)];
+  console.error('[gfx] WebGL context lost at quality ' + quality);
+  if (n < 2) {
+    sessionStorage.setItem('ne3d-lost', String(n + 1));
+    saveQuality(lower);
+    note(`GPU が描画できなくなりました。画質を「${QUALITY[lower].label}」に下げて読み込み直します…`);
+    setTimeout(() => location.reload(), 1500);
+  } else note('GPU が描画できなくなりました。ブラウザを再起動するか、別のブラウザでお試しください。');
+});
 let quality = loadQuality(params);
 let basePR = TEST ? 0.75 : Math.min(window.devicePixelRatio || 1, QUALITY[quality].pr);
 let pixelRatio = basePR;
@@ -67,13 +83,14 @@ input.bindTouch(document);
 const chase = new ChaseCamera(camera);
 scene.add(camera);
 const speedLines = new SpeedLines(camera);
+if (FLAGS.inject === 'nan') injectNaN(camera);
 // パトカーの 3D モデルを読み込む（失敗したら自作のパトカー）。?nocopmodel で失敗時の動作を試せる
 setCopTemplate(await loadCopTemplate(params.has('nocopmodel') ? 'missing.glb' : copModelUrl));
 const game = new Game({ scene, audio, hud, input, fx });
 const tuning = new TuningPanel(game.player.body.t, () => game.player.body);
 
 const size = new THREE.Vector2();
-const post = createPost(renderer, scene, camera, innerWidth * pixelRatio, innerHeight * pixelRatio);
+const post = createPost(renderer, scene, camera, innerWidth * pixelRatio, innerHeight * pixelRatio, FLAGS);
 function resize() {
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(innerWidth, innerHeight);
@@ -100,15 +117,19 @@ function applyQuality(level, show) {
   if (!TEST || params.has('hq')) basePR = Math.min(window.devicePixelRatio || 1, Q.pr);
   if (TEST && !params.has('hq')) basePR = 0.75;
   pixelRatio = basePR;
-  lights.moon.castShadow = Q.shadows;
+  lights.moon.castShadow = Q.shadows && FLAGS.shadow;
   if (lights.moon.shadow.mapSize.x !== Q.shadowSize) {
     lights.moon.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
     if (lights.moon.shadow.map) { lights.moon.shadow.map.dispose(); lights.moon.shadow.map = null; }
   }
-  reflection.enabled = Q.reflection;
-  reflection.uniforms.uReflStrength.value = Q.reflection ? 1 : 0;
-  post.ao.enabled = Q.ao;
+  const refl = Q.reflection && FLAGS.refl;
+  reflection.enabled = refl;
+  reflection.uniforms.uReflStrength.value = refl ? 1 : 0;
+  post.ao.enabled = Q.ao && FLAGS.ssao;
+  post.bloom.enabled = Q.bloom && FLAGS.bloom;
+  usePost = Q.post && FLAGS.post;
   city.setQuality(level);
+  if (!FLAGS.props) for (const m of Object.values(city.props.mesh)) m.visible = false;
   resize();
   const lab = document.getElementById('q-label');
   if (lab) lab.textContent = Q.label;
@@ -119,6 +140,7 @@ function applyQuality(level, show) {
     applyQuality.t = setTimeout(() => { qToast.style.opacity = '0'; }, 1300);
   }
 }
+let usePost = true;
 applyQuality(quality, false);
 
 hud.showTitle(game.best);
@@ -167,7 +189,7 @@ function frame(now) {
   if (input.hit('KeyM')) { audio.init(); audio.setMuted(!audio.muted); hud.setMuted(audio.muted); }
   if (input.hit('KeyP') || input.hit('Escape')) game.togglePause();
   if (input.hit('KeyT')) tuning.toggle();
-  if (input.hit('KeyQ')) { const q = nextQuality(quality); saveQuality(q); applyQuality(q, true); }
+  if (input.hit('KeyQ')) { const q = nextQuality(quality); saveQuality(q); applyQuality(q, true); guard.recheck(); }
   input.endFrame();
 
   game.update(rawDt, realDt);
@@ -207,8 +229,71 @@ function frame(now) {
   tuning.update();
 
   reflection.render(scene, camera);
-  post.render();
+  if (usePost) post.render();
+  else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
+  guard.check();
 }
+
+// ── 黒画面の安全装置：起動して少したったら描画結果を読み、全面ほぼ黒なら画質を 1 段ずつ下げる ──
+const guard = {
+  frames: 0, checks: [0.8, 1.6, 2.4, 4, 7], at: 0, t0: performance.now(), results: [], lowered: [],
+  // Q キーで画質を変えたあとも、少ししてから確かめる
+  recheck() {
+    const t = (performance.now() - this.t0) / 1000;
+    this.checks = this.checks.slice(0, this.at).concat([t + 1.2, t + 2.5]);
+    this.lowered.length = 0; this.saved = false;
+  },
+  check() {
+    if (!FLAGS.guard && !FLAGS.diag) return;
+    const t = (performance.now() - this.t0) / 1000;
+    if (this.at >= this.checks.length || t < this.checks[this.at]) return;
+    this.at++;
+    const m = measureFrame(renderer);
+    const black = isBlack(m);
+    this.results.push({ t: Math.round(t * 10) / 10, quality, mean: Math.round(m.mean * 10) / 10, lit: Math.round(m.litRatio * 1000) / 1000, black });
+    if (FLAGS.diag) diagUpdate();
+    if (!black) {
+      // 下げた画質で映ったら、その画質を保存して次回から使う
+      if (this.lowered.length && !this.saved) { this.saved = true; saveQuality(quality); }
+      return;
+    }
+    if (!FLAGS.guard) return;
+    const i = QUALITY_ORDER.indexOf(quality);
+    if (i >= QUALITY_ORDER.length - 1) { note('画面が真っ黒のままです。ブラウザの「ハードウェア アクセラレーション」の設定や、別のブラウザでお試しください。'); return; }
+    const lower = QUALITY_ORDER[i + 1];
+    this.lowered.push(quality + '>' + lower);
+    console.warn(`[gfx] black frame at quality ${quality} (mean ${m.mean.toFixed(2)}, lit ${m.litRatio.toFixed(3)}) -> ${lower}`);
+    applyQuality(lower, false);
+    note(`画面が真っ黒だったため、画質を「${QUALITY[lower].label}」に下げました（Q キーで変更できます）。`, 9000);
+    // 次のチェックまで少し待つ（新しいシェーダーの準備の時間）
+    this.checks.push(t + 0.8, t + 1.6);
+    this.checks.sort((a, b) => a - b);
+  },
+};
+// 読み込み直しが成功したら、コンテキスト喪失の回数を戻す
+setTimeout(() => sessionStorage.removeItem('ne3d-lost'), 20000);
+
+// ── ?diag=1：GPU と描画の情報を画面に出す（不具合の報告用） ──
+let diagEl = null;
+function diagUpdate() {
+  if (!diagEl) {
+    diagEl = document.createElement('pre');
+    diagEl.style.cssText = 'position:fixed;left:8px;top:110px;max-width:46vw;max-height:70vh;overflow:auto;margin:0;padding:8px;font:11px/1.4 monospace;color:#cfe;background:rgba(0,0,0,.75);z-index:61;pointer-events:auto;user-select:text;-webkit-user-select:text';
+    document.body.appendChild(diagEl);
+  }
+  const r = glReport(renderer);
+  const flags = Object.entries(FLAGS).filter(([, v]) => v === false).map(([k]) => k + '=0').join(' ') || '(なし)';
+  diagEl.textContent = [
+    `GPU: ${r.renderer}`, `WebGL2: ${r.webgl2}  画質: ${quality}  pixelRatio: ${pixelRatio}  切った機能: ${flags}`,
+    `上限: texture ${r.maxTextureSize}, units ${r.maxTextureUnits}/${r.maxCombinedTextureUnits}, varyings ${r.maxVaryingVectors}, fragUniforms ${r.maxFragmentUniformVectors}, samples ${r.maxSamples}, highp ${r.fragHighpFloat}`,
+    `浮動小数点バッファ: float ${r.colorBufferFloat}, half ${r.colorBufferHalfFloat}, floatLinear ${r.floatLinear}`,
+    `シェーダーのエラー: ${shaderErrors.length}件`, ...shaderErrors.slice(0, 3).map((e) => (e.fLog || e.vLog || e.pLog).slice(0, 300)),
+    `黒チェック: ${guard.results.map((x) => `${x.t}s ${x.quality} 明るさ${x.mean} 割合${x.lit}${x.black ? ' 黒!' : ''}`).join(' / ')}`,
+    `自動で下げた: ${guard.lowered.join(', ') || 'なし'}`,
+    `描画: ${renderer.info.render.calls} calls, ${renderer.info.render.triangles} tris, fps ${Math.round(fps)}`,
+  ].join('\n');
+}
+if (FLAGS.diag) setInterval(diagUpdate, 1000);
 requestAnimationFrame(frame);
 
 // 自動検証用のフック
@@ -240,5 +325,11 @@ window.__NE = {
   debugKill() { game.player.health = 0; },
   debugNoWalls(on) { game.debugNoWalls = on; },
   setQuality(q) { applyQuality(q, false); },
-  get quality() { return quality; }, // ドリフト計測ボット用：ビルとの当たり判定を切る
+  get quality() { return quality; },
+  guard,
+  shaderErrors,
+  flags: FLAGS,
+  glReport() { return glReport(renderer); },
+  // 自動検証用：今の画面（描いた直後）の明るさを測る
+  measure() { if (usePost) post.render(); else renderer.render(scene, camera); return measureFrame(renderer); }, // ドリフト計測ボット用：ビルとの当たり判定を切る
 };
