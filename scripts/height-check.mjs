@@ -139,7 +139,7 @@ if (F.river) {
   ok(r.splash, '川の上に出た車は水に落ちる', `${r.t?.toFixed(2)} 秒後`);
 }
 if (F.elevated) {
-  const b = at(-140, ELEV.z, 0, 7, 24); b.y = ELEV.top + 2.2; b.vy = 1; b.air = true;
+  const b = at(-240, ELEV.z + 3, 1.15, 7, 30); b.y = ELEV.top + 3; b.vy = 1; b.air = true;
   const c = {}; let land = 0;
   for (let t = 0; t < 3; t += DT) { b.step(DT, airInput(b, { throttle: 0, steer: 0 })); resolveBuildings(b, c); groundCar(b, DT); land = Math.max(land, b.landing); }
   ok(b.y === 0 && !b.air && land > 10, '高架の手すりを飛び越えた車は、下の道に着地して走れる', `着地の速さ ${land.toFixed(1)} m/秒`);

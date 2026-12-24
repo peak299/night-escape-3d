@@ -56,8 +56,22 @@ export class LaneFollower {
       t = (x - A.x) * e.dx + (z - A.z) * e.dz;
       along = this.dir > 0 ? t : e.len - t;
     }
-    const remaining = e.len - along;
+    let remaining = e.len - along;
     if (remaining < look + 8 && !this.next) this.chooseNext(rng, preferTurn);
+    // 交差点の内側を回って、もう次の道に入っている（辺の終わりの線を通らずに曲がり終えた）→ 次の辺へ進める。
+    // これが無いと、通り過ぎた交差点を目標にし続けて、その場で回って壁に当たって止まる
+    if (this.next && this.next.e !== e && remaining < 14) {
+      const n = this.next, N = m.nodes[this.endNode()];
+      const nx = n.e.dx * n.dir, nz = n.e.dz * n.dir;
+      const p = (x - N.x) * nx + (z - N.z) * nz, side = Math.abs((x - N.x) * nz - (z - N.z) * nx);
+      if (p > 5 && side < n.e.width / 2 && nx * e.dx * this.dir + nz * e.dz * this.dir < 0.9) {
+        this.e = n.e; this.dir = n.dir; this.next = null;
+        e = this.e;
+        along = Math.max(0, p);
+        remaining = e.len - along;
+        if (remaining < look + 8) this.chooseNext(rng, preferTurn);
+      }
+    }
     let p;
     if (remaining > look) {
       const tt = this.dir > 0 ? along + look : e.len - along - look;
