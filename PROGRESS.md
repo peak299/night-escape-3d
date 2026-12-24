@@ -646,3 +646,7 @@
 
 ### 気になる点
 - パトカーがすぐ後ろにいるとき、画面が白〜赤に飛ぶ場面がある。変更前のビルドでも同じ。TODO に追加。
+
+### 公開の確認（セッション 10）
+- main に push（167819e）→ Actions「Build & Deploy」成功 → 公開 URL のバンドル名がローカルのビルドと同じ（`index-B_DeJ29c.js`）。
+- `BASE_URL=https://peak299.github.io/night-escape-3d/`：`verify` エラー 0（明るさ 62〜90・黒でない画素 100%、画質の自動下げなし）。`draws` はローカルと同じ数値。`gfx-diag` の `?inject=nan` は高・標準・低とも映り、`sanitize=0&guard=1` は 高→標準→低→最小 と下げて映る。
