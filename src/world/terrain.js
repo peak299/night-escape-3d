@@ -8,7 +8,7 @@
 // 町のほとんどは高さ 0 の平地のまま。高さのある場所は 16m のマスで印をつけておき（zoneAt）、印のないマスでは何も計算しない。
 // 重なる道はどちらも東西にまっすぐ（z が一定）なので、壁までの距離は「道の中心からのずれ」だけで求まる。
 
-export const FEATURES = { hill: true, river: false, elevated: false, tunnel: false }; // 段階ごとに入れていく
+export const FEATURES = { hill: true, river: true, elevated: false, tunnel: false }; // 段階ごとに入れていく
 
 export const STEP_UP = 1.0; // これより高い段は「乗れる面」とみなさない（m）
 export const WATER_Y = -2.2; // 川と海の水面
@@ -160,20 +160,20 @@ const _tmp = {};
 // ── 丘の地面のメッシュ用の升目 ──
 // 地面・歩道・路面の線・光の溜まりを、すべて同じ升目（と同じ対角線）で切って同じ高さに乗せる。
 // こうすると、重ねた板どうしの高さの関係がどこでも保たれ、めり込みやちらつきが起きない。
-// 傾きの変わる所は 2m、まっすぐな坂は 4〜9m、平らな所は 50m ほどの升目にして三角形の数を抑える。
+// 傾きの変わる所は 3.5m、まっすぐな坂は 8〜22m、平らな所は 50m ほどの升目にして三角形の数を抑える（本当の高さとの差は最大 5cm ほど）。
 export class HillGrid {
   constructor(terrain) {
     this.T = terrain;
     const H = HILL, U = TUNNEL;
     const run = (out, a, b, step) => { const n = Math.max(1, Math.round((b - a) / step)); for (let i = 1; i <= n; i++) out.push(a + ((b - a) * i) / n); };
     const xs = [H.x0]; const c = H.ew;
-    run(xs, H.west[0], H.west[0] + c, 2); run(xs, H.west[0] + c, U.in0, 4); run(xs, U.in0, H.west[1] - c, 4); run(xs, H.west[1] - c, H.west[1], 2);
+    run(xs, H.west[0], H.west[0] + c, 3.5); run(xs, H.west[0] + c, U.in0, 8); run(xs, U.in0, H.west[1] - c, 8); run(xs, H.west[1] - c, H.west[1], 3.5);
     run(xs, H.west[1], H.east[0], 53);
-    run(xs, H.east[0], H.east[0] + c, 2); run(xs, H.east[0] + c, U.in1, 4); run(xs, U.in1, H.east[1] - c, 4); run(xs, H.east[1] - c, H.east[1], 2);
+    run(xs, H.east[0], H.east[0] + c, 3.5); run(xs, H.east[0] + c, U.in1, 8); run(xs, U.in1, H.east[1] - c, 8); run(xs, H.east[1] - c, H.east[1], 3.5);
     const zs = [H.z0], n = H.nc;
-    for (const [a, b] of [H.north1, H.north2]) { run(zs, a, a + n, 2); run(zs, a + n, b - n, 4); run(zs, b - n, b, 2); if (b < H.north2[0]) zs.push(H.north2[0]); }
+    for (const [a, b] of [H.north1, H.north2]) { run(zs, a, a + n, 3.4); run(zs, a + n, b - n, 8); run(zs, b - n, b, 3.4); if (b < H.north2[0]) zs.push(H.north2[0]); }
     zs.push(U.z - U.half, U.z + U.half);
-    zs.push(H.south[0]); run(zs, H.south[0], H.south[0] + H.sc, 5); run(zs, H.south[0] + H.sc, H.south[1] - H.sc, 9); run(zs, H.south[1] - H.sc, H.south[1], 5);
+    zs.push(H.south[0]); run(zs, H.south[0], H.south[0] + H.sc, 10); run(zs, H.south[0] + H.sc, H.south[1] - H.sc, 22); run(zs, H.south[1] - H.sc, H.south[1], 10);
     this.xs = xs; this.zs = zs;
     this.h = xs.map((x) => zs.map((z) => terrain.hillY(x, z)));
   }

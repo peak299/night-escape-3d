@@ -1,5 +1,6 @@
 // HUD と各画面（タイトル・ポーズ・ゲームオーバー）
 import { getMap, GRID, RING } from '../world/map.js';
+import { ELEV, TUNNEL, RIVER, HILL } from '../world/terrain.js';
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Math.floor(n).toLocaleString('en-US');
@@ -138,9 +139,9 @@ export class HUD {
     // 目印の塔
     c.fillStyle = '#ff4060';
     c.beginPath(); c.arc(RING.x, RING.z, 9, 0, Math.PI * 2); c.fill();
-    // 一般車
-    c.fillStyle = 'rgba(200,200,220,0.6)';
-    for (const t of g.traffic.cars) if (t.active) { c.fillRect(t.body.x - 2, t.body.z - 2, 4, 4); }
+    // 一般車（高架の上と下など、高さの違う車はうすく描く）
+    const other = (b) => Math.abs((b.y || 0) - B.y) > 3.2;
+    for (const t of g.traffic.cars) if (t.active) { c.fillStyle = other(t.body) ? 'rgba(200,200,220,0.22)' : 'rgba(200,200,220,0.6)'; c.fillRect(t.body.x - 2, t.body.z - 2, 4, 4); }
     // アイテム
     for (const it of g.pickups.items) if (it.active) { c.fillStyle = it.kind === 'repair' ? '#4dff8a' : '#3ff0ff'; c.fillRect(it.x - 4, it.z - 4, 8, 8); }
     // 見失われている間：警察が探している場所（最後に見られた場所）
@@ -152,8 +153,10 @@ export class HUD {
     const blink = Math.floor(performance.now() / 160) % 2;
     for (const u of g.police.units) {
       c.fillStyle = (blink ^ (u.lightPhase > 0.5 ? 1 : 0)) ? '#ff3050' : '#3a7bff';
-      c.beginPath(); c.arc(u.body.x, u.body.z, 5, 0, Math.PI * 2); c.fill();
+      c.globalAlpha = other(u.body) ? 0.45 : 1;
+      c.beginPath(); c.arc(u.body.x, u.body.z, other(u.body) ? 4 : 5, 0, Math.PI * 2); c.fill();
     }
+    c.globalAlpha = 1;
     c.restore();
     // プレイヤー（中央の矢印）
     c.save();
@@ -177,6 +180,47 @@ export class HUD {
     }
   }
 
+  // 丘：高い所ほど少し明るくし、3m ごとに等高線を入れる
+  shadeHill(m, d) {
+    const T = m.terrain;
+    if (!T.f.hill) return;
+    for (let z = HILL.z0; z < HILL.z1; z++) for (let x = HILL.x0; x < HILL.x1; x++) {
+      const y = T.hillY(x + 0.5, z + 0.5);
+      if (y < 0.3) continue;
+      const line = Math.floor(y / 3) !== Math.floor(T.hillY(x + 2, z + 0.5) / 3) || Math.floor(y / 3) !== Math.floor(T.hillY(x + 0.5, z + 2) / 3);
+      const i = ((z - GRID.z0) * GRID.w + (x - GRID.x0)) * 4, k = (y / HILL.top) * 20 + (line ? 34 : 0);
+      d[i] += k; d[i + 1] += k * 0.9; d[i + 2] += k * 0.8;
+    }
+  }
+  // 橋・トンネル・高架（1 番上に高架を重ねる）
+  drawHeights(m, g) {
+    const T = m.terrain;
+    g.save(); g.translate(-GRID.x0, -GRID.z0);
+    const quad = (p) => { g.beginPath(); p.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.closePath(); };
+    const line = (x0, z0, x1, z1) => { g.beginPath(); g.moveTo(x0, z0); g.lineTo(x1, z1); g.stroke(); };
+    for (const b of T.bridges) {
+      const a = RIVER.z0 - 1, c = RIVER.z1 + 1, x = (z, s) => T.bridgeX(b, z) + s * b.halfO;
+      quad([[x(a, -1), a], [x(a, 1), a], [x(c, 1), c], [x(c, -1), c]]);
+      g.fillStyle = 'rgba(176,168,240,0.8)'; g.fill();
+      g.strokeStyle = b.grand ? '#ffc860' : '#e6e0ff'; g.lineWidth = b.grand ? 3 : 2;
+      line(x(a, -1), a, x(c, -1), c); line(x(a, 1), a, x(c, 1), c);
+    }
+    if (T.f.hill && T.f.tunnel) {
+      const U = TUNNEL, z0 = U.z - U.half, z1 = U.z + U.half;
+      g.fillStyle = 'rgba(40,210,255,0.2)'; g.fillRect(U.in0, z0, U.in1 - U.in0, z1 - z0);
+      g.strokeStyle = '#4be0ff'; g.lineWidth = 2;
+      g.setLineDash([7, 5]); line(U.in0, z0, U.in1, z0); line(U.in0, z1, U.in1, z1); g.setLineDash([]);
+      g.lineWidth = 4; line(U.in0, z0 - 3, U.in0, z1 + 3); line(U.in1, z0 - 3, U.in1, z1 + 3); // 出入口
+    }
+    if (T.f.elevated) {
+      const E = ELEV, z0 = E.z - E.outer, z1 = E.z + E.outer, gr = g.createLinearGradient(E.x0, 0, E.x1, 0), k = E.ramp / (E.x1 - E.x0);
+      gr.addColorStop(0, 'rgba(150,130,200,0.9)'); gr.addColorStop(k, 'rgba(255,184,92,0.92)'); gr.addColorStop(1 - k, 'rgba(255,184,92,0.92)'); gr.addColorStop(1, 'rgba(150,130,200,0.9)');
+      g.fillStyle = gr; g.fillRect(E.x0, z0, E.x1 - E.x0, z1 - z0);
+      g.strokeStyle = '#fff0c8'; g.lineWidth = 2; line(E.x0, z0, E.x1, z0); line(E.x0, z1, E.x1, z1);
+    }
+    g.restore();
+  }
+
   // 町の地図の画像（最初の 1 回だけ作る）：道路・歩道・建物・海を色分け
   mapImage() {
     if (this._mapImg) return this._mapImg;
@@ -185,11 +229,13 @@ export class HUD {
     cv.width = GRID.w; cv.height = GRID.h;
     const g = cv.getContext('2d');
     const im = g.createImageData(GRID.w, GRID.h);
-    const COL = [[14, 26, 70, 200], [120, 110, 190, 150], [52, 46, 86, 150], [18, 14, 34, 120]];
+    const COL = [[14, 26, 70, 200], [120, 110, 190, 150], [52, 46, 86, 150], [18, 14, 34, 120], [96, 90, 130, 170]]; // 海と川・道路・歩道・建物・低い壁や柱
     // 公園・広場・神社などの開けた場所は、歩道とは少し違う緑がかった色で見分けられるようにする
     const OPEN = [40, 78, 62, 165];
     for (let i = 0; i < GRID.w * GRID.h; i++) { const l = m.land[i]; const c = m.open[i] && l === 2 ? OPEN : COL[l]; im.data.set(c, i * 4); }
+    this.shadeHill(m, im.data);
     g.putImageData(im, 0, 0);
+    this.drawHeights(m, g);
     this._mapImg = cv;
     return cv;
   }

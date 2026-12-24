@@ -422,6 +422,7 @@ export function syncCarModel(model, car, dt) {
   // 坂の傾き（平地では 0）。向き → 前後 → 左右の順に回す
   model.group.rotation.set(-(car.pitch || 0), car.heading, car.roll || 0, 'YXZ');
   model.chassis.position.y = car.sus || 0; // 着地したときの沈み込み
+  if (model.underglow) model.underglow.position.y = car.hs === undefined || car.flat !== false ? 0.04 : 0.13; // 坂では路面が曲がっているので、車の下の光が路面にもぐらないよう少し上げる
   for (const w of model.wheels) {
     w.spin.rotation.x = car.wheelSpin * (model.spinScale || 1);
     if (w.front) w.pivot.rotation.y = car.wheelAngle;

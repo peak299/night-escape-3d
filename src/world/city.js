@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
 import { mulberry32, hash2 } from '../util.js';
 import { getMap, SIDEWALK, RING, LAND, PIERS, ALLEY_WIDTH, pointInPoly, districtAt } from './map.js';
-import { HillGrid, HILL } from './terrain.js';
+import { HillGrid, HILL, RIVER, WATER_Y } from './terrain.js';
+import { RiverDrape, DeckDrape, heightHoles, addHeightGround, buildHeightView } from './heightView.js';
 import { makeFacadeTextures, makeSignAtlas, WIN_U, WIN_V, FACADE_STYLES } from './textures.js';
 import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture, makeRoofTexture } from './detailTextures.js';
 import { makeAsphaltTextures, makeManholeTexture, makeFireEscapeTexture, makeBillboardAtlas, makeWaterNormal, makePlazaTexture, makeCobbleTexture, makeGravelTexture } from './cityTextures.js';
@@ -65,6 +66,7 @@ class GeoBuilder {
   }
   tri(a, b, c, ua, ub, uc, col = null) {
     if (!col) col = this.curCol;
+    if (this.uvMap) [ua, ub, uc] = [ua, ub, uc].map((t) => this.uvMap([t[0], t[1], t[0], t[1]]));
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
     if (this.drape) { this.drapeTri([a, b, c], [ua, ub, uc], [nx / l, ny / l, nz / l], col); return; }
@@ -136,6 +138,7 @@ const MAT_OPTS = {
 };
 // 丘の面に沿わせる材質（地面に敷く物）。ほかの材質は、形を保ったまま足元の高さへ持ち上げる
 const DRAPE = new Set(['sidewalk', 'curb', 'mark', 'decals', 'manhole', 'parking', 'grass', 'hedge', 'cobble', 'gravel', 'asphalt']);
+const ON_BRIDGE = new Set(['mark', 'decals', 'manhole']);
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 // まとめた材質の中での色とテクスチャの場所（lit のテクスチャ：上半分 0.5〜1 が看板、0.25〜0.5 の帯に店の看板・ビジョン・庇）
 const ALIAS = {
@@ -217,6 +220,8 @@ export class City {
     if (reflection) reflection.patch(this.roadMat, 0.6, { puddles: true });
     this.T = this.map.terrain;
     this.hill = this.T.f.hill ? new HillGrid(this.T) : null;
+    this.river = this.T.f.river ? new RiverDrape(this.T) : null;
+    this.deck = this.T.f.elevated ? new DeckDrape(this.T) : null;
     this.baseY = null; // 数を入れると、B() と prop() がその高さに持ち上げる（建物 1 棟ぶんなど）
     const G = new GeoBuilder();
     this.buildGround(G);
@@ -229,7 +234,7 @@ export class City {
     if (reflection) reflection.patch(this.waterMat, 0.9, { water: true });
     M.pond = this.waterMat; // 池・噴水・水たまりは海と同じ水の材質
     const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), this.waterMat);
-    water.position.y = -1.3;
+    water.position.y = this.T.f.river ? WATER_Y : -1.3;
     scene.add(water);
     this.water = water;
 
@@ -244,6 +249,7 @@ export class City {
     this.buildHarbor();
     this.buildShore();
     buildAreas(this);
+    buildHeightView(this);
     this.finishChunks();
     this.buildMs = Math.round(performance.now() - t0);
 
@@ -269,6 +275,7 @@ export class City {
     const rect = (x0, z0, x1, z1, y = 0) => G.face([x0, y, z1], [x1 - x0, 0, 0], [0, 0, z0 - z1], [(x0 + 640) / uvs, (z1 + 640) / uvs, (x1 + 640) / uvs, (z0 + 640) / uvs]);
     const holes = [];
     if (T.f.hill) holes.push([HILL.x0, HILL.z0, HILL.x1, HILL.z1]);
+    holes.push(...heightHoles(T));
     const cut = (r, hs) => {
       const h = hs.find((q) => q[0] < r[2] && q[2] > r[0] && q[1] < r[3] && q[3] > r[1]);
       if (!h) { rect(...r); return; }
@@ -281,7 +288,7 @@ export class City {
     cut([LAND.x0, LAND.z0, LAND.x1, LAND.z1], holes);
     for (const p of PIERS) rect(p.x0, p.z0, p.x1, p.z1);
     // 継ぎ目に髪の毛ほどのすき間が見えないよう、くりぬいた縁の下に細い帯を敷く
-    for (const [x0, z0, x1, z1] of holes) { rect(x0 - 1, z0 - 1, x1 + 1, z0 + 0.3, -0.03); rect(x0 - 1, z1 - 0.3, x1 + 1, z1 + 1, -0.03); rect(x0 - 1, z0, x0 + 0.3, z1, -0.03); rect(x1 - 0.3, z0, x1 + 1, z1, -0.03); }
+    for (const [x0, z0, x1, z1] of T.f.hill ? holes.slice(0, 1) : []) { rect(x0 - 1, z0 - 1, x1 + 1, z0 + 0.3, -0.03); rect(x0 - 1, z1 - 0.3, x1 + 1, z1 + 1, -0.03); rect(x0 - 1, z0, x0 + 0.3, z1, -0.03); rect(x1 - 0.3, z0, x1 + 1, z1, -0.03); }
     if (this.hill) {
       const { xs, zs, h } = this.hill;
       const V = (i, j) => { const x = xs[i], z = zs[j], [gx, gz] = this.hill.grad(x, z), l = Math.hypot(gx, 1, gz); return [x, h[i][j], z, -gx / l, 1 / l, -gz / l]; };
@@ -293,9 +300,13 @@ export class City {
         for (const v of [a, d, b, a, c, d]) put(v);
       }
     }
+    addHeightGround(G, T);
   }
-  // 地面の見た目の高さ（小物・建物の足元）
-  hy(x, z) { return this.hill ? this.hill.y(x, z) : 0; }
+  // 地面の見た目の高さ（小物・建物の足元）。川の上は橋の面
+  hy(x, z) {
+    if (this.hill && x > HILL.x0 && x < HILL.x1 && z > HILL.z0 && z < HILL.z1) return this.hill.y(x, z);
+    return this.river ? this.river.y(x, z) : 0;
+  }
 
   // チャンクごと・材質ごとの GeoBuilder。
   // 色だけ違う材質（コーニス・金属・縁石・岸壁・塗装・瓦・生け垣）は 'plain'（頂点カラー）に、
@@ -310,7 +321,12 @@ export class City {
     g.curCol = al ? al.col : null;
     g.uvMap = al ? al.uv || null : null;
     // 丘の上：敷く物は面に沿わせ、立つ物は足元の高さへ持ち上げる
-    g.drape = this.hill && (DRAPE.has(mat) || drape) && this.hill.over(x - 130, z - 130, x + 130, z + 130) ? this.hill : null;
+    // 川の近くの敷き物は橋の面に沿わせる（路面の線・光の溜まり・マンホールだけ）
+    g.drape = null;
+    if (this.baseY === null || DRAPE.has(mat)) {
+      if (this.hill && (DRAPE.has(mat) || drape) && this.hill.over(x - 130, z - 130, x + 130, z + 130)) g.drape = this.hill;
+      else if (this.river && ON_BRIDGE.has(mat) && this.river.over(x - 40, z - 40, x + 40, z + 40)) g.drape = this.river;
+    }
     g.dy = g.drape ? 0 : this.baseY !== null ? this.baseY : this.hy(x, z);
     return g;
   }
@@ -694,6 +710,13 @@ export class City {
         const dd = [d[0] * sgn, d[1] * sgn];
         const P0 = { x: A.x + d[0] * base, z: A.z + d[1] * base };
         const M = this.B(P0.x, P0.z, 'mark');
+        if (this.T.inRiver(P0.x + dd[0] * 2.5, P0.z + dd[1] * 2.5)) {
+          // 橋の手前：横断歩道は川岸の歩道の幅に合わせて交差点の側へ寄せ、停止線は橋の上に引く
+          const k = Math.max(0, (Math.abs(P0.z - N.z) - 8.2) / Math.abs(dd[1])), P1 = { x: P0.x - dd[0] * k, z: P0.z - dd[1] * k };
+          for (let off = -e.width / 2 + 0.8; off < e.width / 2 - 0.8; off += 1.4) strip(M, P1, dd, 0, 2.5, off, 0.7, WHITE);
+          strip(M, P1, dd, 3.6, 4.0, -e.width / 4, e.width / 2 - 0.8, WHITE);
+          continue;
+        }
         for (let off = -e.width / 2 + 0.8; off < e.width / 2 - 0.8; off += 1.4) strip(M, P0, dd, 0, 3, off, 0.7, WHITE);
         // 停止線（来る側の車線＝dd と逆向きに走る車の右側 → dd から見て左半分）
         strip(M, P0, dd, 4.2, 4.6, -e.width / 4, e.width / 2 - 0.8, WHITE);
@@ -882,13 +905,20 @@ export class City {
   // ── 岸：海へ下りる岸壁の面・手すり・係船柱 ──
   buildShore() {
     const map = this.map;
+    const depth = this.T.f.river ? -WATER_Y + 0.5 : 1.4;
     const edgeRun = (x0, z0, x1, z1, rail) => {
+      // 川が海へ出る所は岸壁も手すりも無い
+      if (this.T.f.river && x0 === x1 && Math.min(z0, z1) < RIVER.z0 && Math.max(z0, z1) > RIVER.z1) {
+        const [a, b] = z1 > z0 ? [RIVER.z0, RIVER.z1] : [RIVER.z1, RIVER.z0];
+        edgeRun(x0, z0, x1, a, rail); edgeRun(x0, b, x1, z1, rail);
+        return;
+      }
       const len = Math.hypot(x1 - x0, z1 - z0), dx = (x1 - x0) / len, dz = (z1 - z0) / len;
       for (let s = 0; s < len; s += 40) {
         const b = Math.min(len, s + 40);
         const ax = x0 + dx * s, az = z0 + dz * s;
         // 外（海）へ向いた面：a→b の右が海になるように呼ぶ
-        this.B(ax, az, 'seawall').face([ax + dx * (b - s), 0, az + dz * (b - s)], [-dx * (b - s), 0, -dz * (b - s)], [0, -1.4, 0]);
+        this.B(ax, az, 'seawall').face([ax + dx * (b - s), 0, az + dz * (b - s)], [-dx * (b - s), 0, -dz * (b - s)], [0, -depth, 0]);
       }
       for (let s = 2; s < len; s += rail ? 4 : 11) {
         const x = x0 + dx * s - dz * -0.6, z = z0 + dz * s + dx * -0.6;
