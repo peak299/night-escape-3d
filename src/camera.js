@@ -4,7 +4,7 @@
 //   どれも「なめらかに少しだけ」動かす（酔いにくさを優先）。揺れの強さ（CAMERA_SHAKE）は変えていない。
 import { clamp, damp, dampAngle, wrapAngle } from './util.js';
 import { solidAt } from './game/collision.js';
-import { RING } from './world/map.js';
+import { RING, getMap } from './world/map.js';
 
 // ════════════════════════════════════════════════════════════════
 //  画面揺れの調整用の数値（大きいほど揺れが強い。0 にするとその揺れは無くなる）
@@ -43,6 +43,11 @@ export const CAMERA_WORK = {
   slowCloser: 0.2, // スローの間、カメラが車に寄る割合（0.2 = 2 割近く）
   slowFov: -6, // スローの間に変える視野角（マイナス＝少しズーム）
   slowSwing: 0.14, // スローの間、横へ回り込む角度（ラジアン）
+  // ── 高さ（5 段階目）。平地では 0 なので、今までと同じ動き ──
+  slopeFollow: 0.8, // 坂の向きに合わせてカメラを上下させる割合（1 = 坂と平行に後ろをついていく、0 = 水平のまま）
+  heightFollow: 16, // 車の高さに追いつく速さ。小さいほどジャンプや上り坂でカメラが遅れる
+  ceilingGap: 0.45, // トンネルや高架の天井から離しておく距離（m）
+  groundGap: 0.9, // 坂の路面から離しておく距離（m）
 };
 
 export class ChaseCamera {
@@ -54,13 +59,15 @@ export class ChaseCamera {
     this.orbit = 0;
     this.t = 0;
     this.look = 0; this.nitroK = 0; this.ringK = 0; this.threatK = 0; this.threatSide = 0; this.slowK = 0; this.slowSide = 1; this.driftK = 0;
+    this.baseY = 0; this.grade = 0;
   }
 
   snap(car) {
     this.yaw = car.heading;
     this.x = car.x - Math.sin(this.yaw) * 7;
     this.z = car.z - Math.cos(this.yaw) * 7;
-    this.y = 2.6;
+    this.y = 2.6; // 路面からの高さ
+    this.baseY = car.y || 0; this.grade = 0;
     this.look = 0; this.nitroK = 0; this.ringK = 0; this.threatK = 0; this.slowK = 0; this.driftK = 0;
   }
 
@@ -112,7 +119,8 @@ export class ChaseCamera {
     let tx = car.x - Math.sin(camYaw) * dist;
     let tz = car.z - Math.cos(camYaw) * dist;
     // カメラがビルにめり込まないように
-    for (let k = 1; k <= 6 && solidAt(tx, tz, 0.6); k++) {
+    // （高さ car.y の面で調べる：高架の上なら手すり、トンネルの中なら壁）
+    for (let k = 1; k <= 6 && solidAt(tx, tz, 0.6, car.y); k++) {
       const f = 1 - k * 0.13;
       tx = car.x - Math.sin(camYaw) * dist * f;
       tz = car.z - Math.cos(camYaw) * dist * f;
@@ -120,7 +128,23 @@ export class ChaseCamera {
     const kpos = 9;
     this.x = damp(this.x, tx, kpos, dt);
     this.z = damp(this.z, tz, kpos, dt);
-    this.y = damp(this.y, height, 4, dt);
+    this.y = damp(this.y, height, 4, dt); // 路面からの高さ
+    // 高さ：車のいる面の高さ（少し遅れてついていく）と、坂の傾き
+    const cy = car.y || 0;
+    this.baseY = Math.abs(this.baseY - cy) < 1e-3 ? cy : damp(this.baseY, cy, W.heightFollow, dt);
+    const gv = (car.gradX || 0) * Math.sin(camYaw) + (car.gradZ || 0) * Math.cos(camYaw);
+    this.grade = gv === 0 && Math.abs(this.grade) < 1e-4 ? 0 : damp(this.grade, gv, 5, dt);
+    const back = Math.hypot(this.x - car.x, this.z - car.z);
+    let camY = this.baseY + this.y - this.grade * back * W.slopeFollow;
+    const map = getMap();
+    if (map.zoneAt(this.x, this.z)) {
+      // 坂の路面より上、天井より下に収める
+      const T = map.terrain;
+      const g = T.heightAt(this.x, this.z, cy + 0.6);
+      if (g > camY - W.groundGap && g < cy + 6) camY = g + W.groundGap;
+      const ceil = Math.min(T.ceilingAt(this.x, this.z, cy), T.ceilingAt(car.x, car.z, cy));
+      if (camY > ceil - W.ceilingGap) camY = ceil - W.ceilingGap;
+    }
 
     // 揺れ：速度による細かい振動 + 衝撃（2026-12-17 に半減した強さのまま）
     const S = CAMERA_SHAKE;
@@ -130,9 +154,9 @@ export class ChaseCamera {
     const sx = (Math.sin(t * 37.1) + Math.sin(t * 23.7) * 0.6) * a;
     const sy = (Math.sin(t * 41.3) + Math.sin(t * 29.1) * 0.5) * a;
     const cam = this.camera;
-    cam.position.set(this.x + sx, this.y + sy, this.z);
+    cam.position.set(this.x + sx, camY + sy, this.z);
     const lookYaw = this.yaw + this.look;
-    cam.lookAt(car.x + Math.sin(lookYaw) * 5, 1.0, car.z + Math.cos(lookYaw) * 5);
+    cam.lookAt(car.x + Math.sin(lookYaw) * 5, this.baseY + 1.0 + this.grade * 5, car.z + Math.cos(lookYaw) * 5);
     cam.rotateZ(-car.yawRate * 0.02 * clamp(speed / 40, 0, 1) + sx * CAMERA_SHAKE.roll);
 
     const targetFov = W.fovBase + clamp(speed, 0, 80) * W.fovSpeed + this.nitroK * W.fovNitro + this.ringK * W.ringFov + this.threatK * W.threatFov + this.slowK * W.slowFov;

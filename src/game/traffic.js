@@ -6,6 +6,7 @@ import { CarBody } from '../vehicles/carBody.js';
 import { LaneFollower } from './laneFollow.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { snapToLane, solidAt, resolveBuildings } from './collision.js';
+import { groundCar, placeCar } from './ground.js';
 import { clamp, wrapAngle, rand, pick } from '../util.js';
 
 const COLORS = [0x2b4c9a, 0xd8d8dc, 0x111114, 0x8a1d1d, 0x3f6f4f, 0xc9a13a, 0x5a5f6a, 0x7a3aa0, 0x2a8f96, 0xe06a1c];
@@ -46,11 +47,11 @@ export class TrafficManager {
       const ang = Math.random() * Math.PI * 2;
       const dist = initial ? rand(40, 220) : rand(150, 210);
       const px = player.x + Math.sin(ang) * dist, pz = player.z + Math.cos(ang) * dist;
-      const s = snapToLane(px, pz, px + rand(-1, 1), pz + rand(-1, 1));
-      if (solidAt(s.x, s.z, 2.5)) continue;
+      const s = snapToLane(px, pz, px + rand(-1, 1), pz + rand(-1, 1), Math.random, 'any');
+      if (solidAt(s.x, s.z, 2.5, s.y)) continue;
       if (Math.hypot(s.x - player.x, s.z - player.z) < 30) continue;
       if (this.cars.some((o) => o !== c && o.active && Math.hypot(o.body.x - s.x, o.body.z - s.z) < 12)) continue;
-      c.body.reset(s.x, s.z, s.heading);
+      placeCar(c.body, s.x, s.z, s.heading, s.y);
       c.nav.reset(s);
       c.cruise = rand(11, 19);
       c.body.vx = Math.sin(s.heading) * c.cruise; c.body.vz = Math.cos(s.heading) * c.cruise;
@@ -71,7 +72,7 @@ export class TrafficManager {
       const b = c.body;
       const d = Math.hypot(b.x - P.x, b.z - P.z);
       c.dist = d;
-      if (d > 235) { this.place(c, P, false); continue; }
+      if (d > 235 || b.splash) { this.place(c, P, false); continue; }
       let throttle = 0, steer = 0;
       if (c.wrecked > 0) {
         c.wrecked -= dt;
@@ -85,7 +86,7 @@ export class TrafficManager {
         if (Math.abs(tg.turn) > 0.4 && tg.remaining < 26) target = Math.min(target, 7 + tg.remaining * 0.2);
         // 前方の車に合わせて減速
         for (const o of others) {
-          if (o === b) continue;
+          if (o === b || Math.abs((o.y || 0) - b.y) > 2.5) continue; // 高さの違う車（高架の上と下）には反応しない
           const ox = o.x - b.x, oz = o.z - b.z;
           const fwd = ox * Math.sin(b.heading) + oz * Math.cos(b.heading);
           const side = Math.abs(ox * Math.cos(b.heading) - oz * Math.sin(b.heading));
@@ -94,7 +95,8 @@ export class TrafficManager {
         throttle = b.vF < target - 1 ? 0.7 : b.vF > target + 1 ? -0.5 : 0.05;
       }
       b.step(dt, { throttle, steer, handbrake: false, nitro: false });
-      resolveBuildings(b, c.contact);
+      resolveBuildings(b, c.contact, true);
+      groundCar(b, dt, true);
       if (c.contact.impact > 5 && onContact) onContact(c.contact, 'traffic-wall', c);
       c.nearMissCd -= dt;
     }

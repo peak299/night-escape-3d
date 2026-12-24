@@ -21,7 +21,8 @@
     "map": "node scripts/map-check.mjs",
     "open-chase": "node scripts/open-chase.mjs",
     "draws": "node scripts/draw-calls.mjs",
-    "glare": "node scripts/cop-glare.mjs"
+    "glare": "node scripts/cop-glare.mjs",
+    "height": "node scripts/height-check.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

@@ -15,6 +15,8 @@ export class ParticleSystem {
     this.grav = new Float32Array(max);
     this.drag = new Float32Array(max);
     this.alpha0 = new Float32Array(max);
+    this.floor = new Float32Array(max); // はね返る床の高さ（出した瞬間の floorY）
+    this.floorY = 0;
     const g = new THREE.BufferGeometry();
     this.aPos = new THREE.BufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.aCol = new THREE.BufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -66,6 +68,7 @@ export class ParticleSystem {
     this.life[i] = life; this.maxLife[i] = life;
     this.size0[i] = s0; this.size1[i] = s1;
     this.grav[i] = grav; this.drag[i] = drag; this.alpha0[i] = alpha;
+    this.floor[i] = Math.min(this.floorY, y);
   }
 
   update(dt) {
@@ -80,7 +83,7 @@ export class ParticleSystem {
           const a = i * 3, b = n * 3;
           for (let k = 0; k < 3; k++) { this.pos[a + k] = this.pos[b + k]; this.vel[a + k] = this.vel[b + k]; this.col[a + k] = this.col[b + k]; }
           this.life[i] = this.life[n]; this.maxLife[i] = this.maxLife[n]; this.size0[i] = this.size0[n]; this.size1[i] = this.size1[n];
-          this.grav[i] = this.grav[n]; this.drag[i] = this.drag[n]; this.alpha0[i] = this.alpha0[n];
+          this.grav[i] = this.grav[n]; this.drag[i] = this.drag[n]; this.alpha0[i] = this.alpha0[n]; this.floor[i] = this.floor[n];
           i--;
         }
         continue;
@@ -89,7 +92,7 @@ export class ParticleSystem {
       const dr = Math.exp(-this.drag[i] * dt);
       this.vel[i3] *= dr; this.vel[i3 + 1] = this.vel[i3 + 1] * dr - this.grav[i] * dt; this.vel[i3 + 2] *= dr;
       this.pos[i3] += this.vel[i3] * dt; this.pos[i3 + 1] += this.vel[i3 + 1] * dt; this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
-      if (this.pos[i3 + 1] < 0.05) { this.pos[i3 + 1] = 0.05; this.vel[i3 + 1] *= -0.4; }
+      if (this.pos[i3 + 1] < this.floor[i] + 0.05) { this.pos[i3 + 1] = this.floor[i] + 0.05; this.vel[i3 + 1] *= -0.4; }
     }
     this.count = n;
     for (let i = 0; i < n; i++) {
@@ -139,23 +142,23 @@ export class SkidMarks {
   }
 
   // id ごとに前回位置からの帯を伸ばす。intensity<=0 で途切れる
-  add(id, x, z, dirX, dirZ, intensity, width = 0.26) {
+  add(id, x, z, dirX, dirZ, intensity, width = 0.26, surfY = 0) {
     if (intensity <= 0) { this.last.delete(id); return; }
     const prev = this.last.get(id);
-    if (!prev) { this.last.set(id, { x, z, a: intensity }); return; }
+    if (!prev) { this.last.set(id, { x, z, y: surfY, a: intensity }); return; }
     const dx = x - prev.x, dz = z - prev.z;
     const d2 = dx * dx + dz * dz;
     if (d2 < 0.25) return;
-    if (d2 > 25) { this.last.set(id, { x, z, a: intensity }); return; }
+    if (d2 > 25 || Math.abs(surfY - prev.y) > 1.5) { this.last.set(id, { x, z, y: surfY, a: intensity }); return; }
     const l = Math.sqrt(d2);
     const px = (-dz / l) * width, pz = (dx / l) * width;
     const i = this.next;
     this.next = (this.next + 1) % this.max;
-    const o = i * 12, y = 0.025;
-    this.pos.set([prev.x - px, y, prev.z - pz, prev.x + px, y, prev.z + pz, x + px, y, z + pz, x - px, y, z - pz], o);
+    const o = i * 12, y0 = prev.y + 0.025, y = surfY + 0.025;
+    this.pos.set([prev.x - px, y0, prev.z - pz, prev.x + px, y0, prev.z + pz, x + px, y, z + pz, x - px, y, z - pz], o);
     const a0 = Math.min(1, prev.a), a1 = Math.min(1, intensity);
     this.alpha.set([a0, a0, a1, a1], i * 4);
-    this.last.set(id, { x, z, a: intensity });
+    this.last.set(id, { x, z, y: surfY, a: intensity });
     this.aPos.needsUpdate = true;
     this.aAlpha.needsUpdate = true;
   }

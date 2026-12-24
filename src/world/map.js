@@ -8,10 +8,13 @@
 //  ・南は埠頭（コンテナ置き場・岸壁・クレーン・桟橋）。まわりは海
 //  ・3 段階目（街の自由さ）：開けた場所（公園・石畳の広場・神社・市場・空き地・駐車場。areas.js）、斜め・行き止まり・曲がりくねり・階段の路地、
 //    新しい高層ビル（足元に小さな広場）と古い低層の街並みの混在、地区の境目（西はゆるやかに混ざる・東は急に切り替わる）
+//  ・5 段階目（高さのある街）：丘・川と橋・高架・トンネル。高さそのものは terrain.js（this.terrain）。
+//    ここでは、それに合わせて道のつながり（点・辺に高さ y と階 lv）と当たり判定（下端 lo・上端 hi の付いた物）を作る
 //
 // 座標：x = 東、z = 南（three.js のワールド座標そのまま）。単位はメートル。
 import { mulberry32, hash2 } from '../util.js';
 import { makeArea, AREA_PLANS, NEW_CELLS, OLD_CELLS, LANE_CELLS, circlePoly, orect } from './areas.js';
+import { Terrain, FEATURES, ELEV, TUNNEL, RIVER, HILL } from './terrain.js';
 
 export const SIDEWALK = 3;
 export const LAND = { x0: -640, x1: 640, z0: -640, z1: 640 };
@@ -24,6 +27,8 @@ export const ROAD_KIND = {
   harbor: { width: 20 },
   quay: { width: 24 },
   ring: { width: 20, oneWay: true },
+  elevated: { width: 13 }, // 高架（lv 1）
+  tunnel: { width: 14.8 }, // トンネル（lv -1）
 };
 export const ALLEY_WIDTH = 7;
 export const RING = { x: 0, z: 0, inner: 22, outer: 42, mid: 32 };
@@ -184,9 +189,12 @@ export function softDistrict(x, z, rng) {
 }
 export const DISTRICT_LABEL = { downtown: '繁華街', tokyo: '東京地区', residential: '住宅地', warehouse: '倉庫街', harbor: '埠頭' };
 
+const _s = {};
+
 export class CityMap {
-  constructor(seed = 20261218) {
+  constructor(seed = 20261218, { features = FEATURES } = {}) {
     this.seed = seed;
+    this.terrain = new Terrain({ features, diagonal: D1 });
     const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
     this.blocks = []; // 歩道の板（多角形）
     this.lots = []; // 建物を建てる敷地（多角形）
@@ -202,6 +210,7 @@ export class CityMap {
     this.buildPromenades();
     this.buildHarbor();
     this.buildWater();
+    this.buildHeights();
     this.indexObstacles();
     this.buildGraph();
     this.buildRaster();
@@ -212,10 +221,19 @@ export class CityMap {
   buildRoads() {
     const R = (ax, az, bx, bz, kind) => ({ ax, az, bx, bz, kind, width: ROAD_KIND[kind].width });
     const segs = [];
-    for (const x of AVENUES) segs.push(R(x, -PERIM, x, QUAY_Z, 'avenue'));
+    const F = this.terrain.f, hillTunnel = F.hill && F.tunnel;
+    // 川：橋のない大通りは、両岸の通りで止める
+    const bridged = new Set(this.terrain.bridges.filter((b) => !b.diagonal).map((b) => b.x));
+    for (const x of AVENUES) {
+      if (F.river && !bridged.has(x)) { segs.push(R(x, -PERIM, x, RIVER.bank0 - 8, 'avenue')); segs.push(R(x, RIVER.bank1 + 8, x, QUAY_Z, 'avenue')); } else segs.push(R(x, -PERIM, x, QUAY_Z, 'avenue'));
+    }
     // 通り（東西）。広場（areas.js の closeStreet）になる区間は、歩行者天国にして道路から外す
     for (const z of STREETS) {
-      const cl = AREA_PLANS.filter((p) => p.closeStreet && p.closeStreet.z === z).map((p) => p.closeStreet).sort((p, q) => p.a - q.a);
+      const cl = AREA_PLANS.filter((p) => p.closeStreet && p.closeStreet.z === z).map((p) => p.closeStreet);
+      // 高架の坂道とトンネルの切り通しになる区間は、地面の通りから外す（重なる道の辺が代わりにつなぐ）
+      if (F.elevated && z === ELEV.z) cl.push({ a: -384, b: -288 }, { a: 0, b: 96 });
+      if (hillTunnel && z === TUNNEL.z) cl.push({ a: 192, b: 288 }, { a: 480, b: 576 });
+      cl.sort((p, q) => p.a - q.a);
       let x = -PERIM;
       for (const c of cl) { segs.push(R(x, z, c.a, z, 'street')); x = c.b; }
       segs.push(R(x, z, PERIM, z, 'street'));
@@ -235,6 +253,9 @@ export class CityMap {
       const t0 = ts[0], t1 = ts[ts.length - 1];
       segs.push(R(D.px + D.dx * t0, D.pz + D.dz * t0, D.px + D.dx * t1, D.pz + D.dz * t1, 'diagonal'));
     }
+    // 重なる道：両端だけで地面の道とつながる。mid = 途中に置く点（同じ階の中だけのつなぎ目）
+    if (F.elevated) segs.push({ ...R(-384, ELEV.z, 96, ELEV.z, 'elevated'), lv: 1, mid: [-288, -192, -96, 0] });
+    if (hillTunnel) segs.push({ ...R(192, TUNNEL.z, 576, TUNNEL.z, 'tunnel'), lv: -1, mid: [288, 384, 480] });
     this.segs = segs;
   }
 
@@ -251,6 +272,7 @@ export class CityMap {
       const z0 = zs[j].c + zs[j].w / 2, z1 = zs[j + 1].c - zs[j + 1].w / 2;
       const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
       const district = districtAt(cx, cz);
+      const river = this.terrain.f.river && j === RIVER.row; // 川になる列。敷地の番号（見た目の乱数の種）がずれないよう、計算だけして登録しない
       const key = i + ',' + j;
       const rng = mulberry32(hash2(i * 7 + 3, j * 13 + 5) ^ this.seed);
       // 敷地の長方形と、4 辺それぞれの「建物を下げる距離」（通り側は歩道 3m、路地側は 0.6m）
@@ -279,7 +301,7 @@ export class CityMap {
           const side = NEW_CELLS[key] || 'SENW'[h % 4];
           const depth = side === 'N' || side === 'S' ? 17 : 24;
           const cr = side === 'N' ? [x0, z0, x1, z0 + depth] : side === 'S' ? [x0, z1 - depth, x1, z1] : side === 'W' ? [x0, z0, x0 + depth, z1] : [x1 - depth, z0, x1, z1];
-          this.addArea(makeArea({ id: 'court-' + key, kind: 'court', name: '高層ビルの足元の広場' }, cr, hash2(i * 17, j * 31) ^ this.seed), district);
+          if (!river) this.addArea(makeArea({ id: 'court-' + key, kind: 'court', name: '高層ビルの足元の広場' }, cr, hash2(i * 17, j * 31) ^ this.seed), district);
           rects = subtractRect(rects[0], { x0: cr[0], z0: cr[1], x1: cr[2], z1: cr[3] }, 1.2);
         }
         // 路地の型（東京地区は乱数で決める。指定したマスは型を決めてある）
@@ -290,7 +312,7 @@ export class CityMap {
       }
       for (const r of rects) {
         // 歩道の板
-        for (const p of cutPiece(rectPoly(r.x0, r.z0, r.x1, r.z1), 0, lanes)) this.blocks.push({ poly: p, district });
+        if (!river) for (const p of cutPiece(rectPoly(r.x0, r.z0, r.x1, r.z1), 0, lanes)) this.blocks.push({ poly: p, district });
         // 建物の敷地：内側へ下げた長方形を区画に分け、斜めの道・ロータリーで切る
         const bx0 = r.x0 + r.inset[0], bz0 = r.z0 + r.inset[1], bx1 = r.x1 - r.inset[2], bz1 = r.z1 - r.inset[3];
         if (bx1 - bx0 < 4 || bz1 - bz0 < 4) continue;
@@ -313,6 +335,9 @@ export class CityMap {
             else if (district !== 'downtown' && district !== 'tokyo' && a > 200 && a < 900 && rr < 0.07) lot.kind = 'parking';
             else if (district !== 'warehouse' && district !== 'harbor' && a > 150 && a < 1200 && rr > 0.965) lot.kind = 'park';
             else lot.kind = 'building';
+            if (river) continue;
+            // 急な坂の途中には、平らな場所のいる駐車場・公園を作らない
+            if (lot.kind !== 'building' && this.terrain.f.hill && this.heightSpread(p) > 1.2) lot.kind = 'building';
             this.lots.push(lot);
             this.obstacles.push({ poly: p, kind: lot.kind, lot });
           }
@@ -322,8 +347,19 @@ export class CityMap {
     // 海沿いの遊歩道（外周道路と岸の間）
     const e = PERIM + ROAD_KIND.perimeter.width / 2;
     this.blocks.push({ poly: rectPoly(LAND.x0, LAND.z0, LAND.x1, -e), district: 'residential', promenade: true });
-    this.blocks.push({ poly: rectPoly(LAND.x0, -e, -e, QUAY_Z - 12), district: 'residential', promenade: true });
-    this.blocks.push({ poly: rectPoly(e, -e, LAND.x1, QUAY_Z - 12), district: 'warehouse', promenade: true });
+    // 川の出口で切る（川が無ければ 1 本のまま）
+    const runs = this.terrain.f.river ? [[-e, RIVER.z0], [RIVER.z1, QUAY_Z - 12]] : [[-e, QUAY_Z - 12]];
+    for (const [a, b] of runs) {
+      this.blocks.push({ poly: rectPoly(LAND.x0, a, -e, b), district: 'residential', promenade: true });
+      this.blocks.push({ poly: rectPoly(e, a, LAND.x1, b), district: 'warehouse', promenade: true });
+    }
+  }
+
+  // 多角形の角と中心の、地面の高さの差（m）
+  heightSpread(poly) {
+    let lo = Infinity, hi = -Infinity;
+    for (const [x, z] of [...poly, polyCentroid(poly)]) { const y = this.terrain.hillY(x, z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    return hi - lo;
   }
 
   // 開けた場所を登録する（歩道の板の代わりに地面を張る。当たり判定の多角形を足す）
@@ -343,7 +379,60 @@ export class CityMap {
       { id: 'prom-w', rect: [L.x0, -e + 20, -e, QUAY_Z - 40], along: 'z', seaDir: -1 },
       { id: 'prom-e', rect: [e, -e + 20, L.x1, QUAY_Z - 40], along: 'z', seaDir: 1 },
     ];
-    for (const p of list) this.addArea(makeArea({ id: p.id, kind: 'promenade', name: '海沿いの遊歩道', along: p.along, seaDir: p.seaDir }, p.rect, hash2(p.id.length, 77) ^ this.seed), 'residential');
+    for (const p of list) {
+      const a = makeArea({ id: p.id, kind: 'promenade', name: '海沿いの遊歩道', along: p.along, seaDir: p.seaDir }, p.rect, hash2(p.id.length, 77) ^ this.seed);
+      if (this.terrain.f.river) {
+        const dry = (z) => z < RIVER.bank0 - 2 || z > RIVER.bank1 + 2; // 川の出口には物を置かない
+        a.items = a.items.filter((q) => dry(q.z)); a.lamps = a.lamps.filter((q) => dry(q.z));
+        a.obstacles = a.obstacles.filter((o) => o.poly.every((q) => dry(q[1])));
+      }
+      this.addArea(a, 'residential');
+    }
+  }
+
+  // ── 高さのある場所の当たり判定：川の岸と橋の手すり・高架の坂道の壁と柱・切り通しの壁・トンネルの入口の上 ──
+  // lo・hi：この高さの間だけ当たる（数か、(x, z) の関数）。low：低い物（見通しをさえぎらない）。noRaster：1m 方眼には描かない
+  buildHeights() {
+    const T = this.terrain, F = T.f;
+    const add = (poly, kind, o) => this.obstacles.push({ poly, kind, ...o });
+    if (F.river) {
+      const R = RIVER, zA = R.z0 - 0.4, zB = R.z1 + 0.4, zm = (zA + zB) / 2;
+      const bs = T.bridges.slice().sort((a, b) => T.bridgeX(a, zm) - T.bridgeX(b, zm));
+      this.riverGaps = [];
+      for (let i = 0; i <= bs.length; i++) {
+        const L = bs[i - 1], Rr = bs[i];
+        const xl = (z, o) => (L ? T.bridgeX(L, z) + (o ? L.halfO : L.half) : LAND.x0), xr = (z, o) => (Rr ? T.bridgeX(Rr, z) - (o ? Rr.halfO : Rr.half) : LAND.x1);
+        const hi = (x, z) => R.rail + (L && x - xl(z) < 2.5 ? T.bridgeY(L, z) : Rr && xr(z) - x < 2.5 ? T.bridgeY(Rr, z) : 0);
+        add([[xl(zA), zA], [xr(zA), zA], [xr(zB), zB], [xl(zB), zB]], 'river', { hi, low: true });
+        // 岸の歩道（川の両側 3m）
+        for (const [a, b] of [[R.bank0, R.z0], [R.z1, R.bank1]]) {
+          if (!L || !Rr) continue; // 海ぎわは遊歩道の板がある
+          this.blocks.push({ poly: [[xl(a, 1), a], [xr(a, 1), a], [xr(b, 1), b], [xl(b, 1), b]], district: districtAt((xl(a) + xr(a)) / 2, a), bank: true });
+        }
+        this.riverGaps.push({ left: L || null, right: Rr || null, xl, xr });
+      }
+    }
+    this.pillars = [];
+    if (F.elevated) {
+      const E = ELEV, y = (x) => T.elevY(x);
+      for (const [a, b, fa, fb] of [[E.x0, E.deck0, E.x0 + 22, E.deck0], [E.deck1, E.x1, E.deck1, E.x1 - 22]]) {
+        for (const s of [-1, 1]) add(rectPoly(a, Math.min(E.z + s * E.half, E.z + s * E.outer), b, Math.max(E.z + s * E.half, E.z + s * E.outer)), 'parapet', { hi: (x) => y(x) + E.rail, low: true });
+        add(rectPoly(fa, E.z - E.half, fb, E.z + E.half), 'rampfill', { hi: (x) => y(x) - 1, low: true, noRaster: true }); // 坂道の下（中身の詰まった壁）
+      }
+      for (const x of [-272, -240, -208, -176, -144, -112, -80, -48, -16]) for (const s of [-1, 1]) {
+        const z = E.z + s * 9.7;
+        this.pillars.push({ x, z });
+        add(rectPoly(x - 0.65, z - 0.65, x + 0.65, z + 0.65), 'pillar', { hi: 5.8, low: true });
+      }
+    }
+    if (F.hill && F.tunnel) {
+      const U = TUNNEL, top = (x, z) => T.hillY(x, z) + U.rail;
+      for (const [a, b] of [[U.x0, U.in0 + 1.4], [U.in1 - 1.4, U.x1]]) for (const s of [-1, 1]) {
+        const p = U.z + s * U.half, q = U.z + s * (U.half + U.wall);
+        add(rectPoly(a, Math.min(p, q), b, Math.max(p, q)), 'cutwall', { hi: top, low: true });
+      }
+      for (const [a, b] of [[U.in0 - 0.8, U.in0 + 1.4], [U.in1 - 1.4, U.in1 + 0.8]]) add(rectPoly(a, U.z - U.half, b, U.z + U.half), 'portal', { lo: U.ceil, hi: (x, z) => T.hillY(Math.min(U.in1 - 0.1, Math.max(U.in0 + 0.1, x)), z) + U.rail, low: true, noRaster: true });
+    }
   }
 
   // 東京地区の街区を、幅 7m の路地で 2〜4 つに分ける（隣の街区とそろえないので、不規則な路地になる）
@@ -462,6 +551,11 @@ export class CityMap {
   indexObstacles() {
     const C = 16;
     this.cell = C;
+    // 高さのある場所の印（16m のマス。まわり 1 マスも含める）
+    this.zone = new Uint8Array(128 * 128);
+    for (const [x0, z0, x1, z1] of this.terrain.rects()) {
+      for (let i = Math.floor(x0 / C) - 1; i <= Math.floor(x1 / C) + 1; i++) for (let j = Math.floor(z0 / C) - 1; j <= Math.floor(z1 / C) + 1; j++) if (i > -64 && i < 64 && j > -64 && j < 64) this.zone[(i + 64) * 128 + j + 64] = 1;
+    }
     this.oIndex = new Map();
     for (const o of this.obstacles) {
       let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
@@ -478,19 +572,40 @@ export class CityMap {
   }
   obstaclesNear(x, z) { return this.oIndex.get(Math.floor(x / this.cell) * 4096 + Math.floor(z / this.cell)); }
 
-  // 点が物の中にあるか（正確）
-  insideObstacle(x, z) {
+  // 高さのある場所の近くか（0 なら、まわりもふくめて高さ 0 の平地）
+  zoneAt(x, z) { const i = Math.floor(x / 16) + 64, j = Math.floor(z / 16) + 64; return i < 0 || j < 0 || i > 127 || j > 127 ? 0 : this.zone[i * 128 + j]; }
+  groundY(x, z) { return this.zoneAt(x, z) ? this.terrain.groundY(x, z) : 0; }
+
+  // 点が物の中にあるか（正確）。y：車の路面の高さ（無ければ、その場所の地面に置いた物として調べる）
+  insideObstacle(x, z, y) {
     const l = this.obstaclesNear(x, z);
     if (!l) return !this.inGrid(x, z);
-    for (const o of l) if (x >= o.minx && x <= o.maxx && z >= o.minz && z <= o.maxz && pointInPoly(o.poly, x, z)) return o;
+    for (const o of l) {
+      if (!(x >= o.minx && x <= o.maxx && z >= o.minz && z <= o.maxz && pointInPoly(o.poly, x, z))) continue;
+      if (o.hi !== undefined || o.lo !== undefined) {
+        if (y === undefined) y = this.groundY(x, z);
+        // 車の体は、路面から 0.3m（またげる高さ）〜 1.2m
+        if (o.hi !== undefined && y + 0.3 >= (typeof o.hi === 'function' ? o.hi(x, z) : o.hi)) continue;
+        if (o.lo !== undefined && y + 1.2 <= o.lo) continue;
+      }
+      return o;
+    }
     return null;
   }
   inGrid(x, z) { return x >= GRID.x0 && z >= GRID.z0 && x < GRID.x0 + GRID.w && z < GRID.z0 + GRID.h; }
 
   // 物の中にある点を、いちばん近い縁へ押し出す向きと深さ
-  penetration(x, z, out) {
-    const o = this.insideObstacle(x, z);
-    if (!o) return null;
+  // path：車が重なる道（高架の上・トンネルの中）にいるなら、その道。壁は道の中心からのずれで決まり、必ず内側へ押し戻す
+  // overWater：川の上を飛んでいる（もう手すりを越えた）ので、岸へ押し戻さない
+  penetration(x, z, out, y, path = null, overWater = false) {
+    if (path && x >= path.x0 && x <= path.x1) {
+      const off = z - path.z, d = Math.abs(off) - path.half;
+      if (d <= 0 || (path.rail !== null && y > path.y(x) + path.rail)) return null;
+      out.nx = 0; out.nz = -Math.sign(off); out.depth = d + 0.001;
+      return out;
+    }
+    const o = this.insideObstacle(x, z, y);
+    if (!o || (overWater && o.kind === 'river')) return null;
     if (o === true) { out.nx = -Math.sign(x) || 1; out.nz = 0; out.depth = 0.5; return out; }
     const p = o.poly;
     let best = Infinity, bx = 0, bz = 0, enx = 0, enz = 0;
@@ -515,6 +630,7 @@ export class CityMap {
     // 線分どうしの交点
     for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
       const a = segs[i], b = segs[j];
+      if (a.lv || b.lv) continue; // 重なる道（高架・トンネル）は、途中の道とはつながらない
       const rx = a.bx - a.ax, rz = a.bz - a.az, sx = b.bx - b.ax, sz = b.bz - b.az;
       const den = rx * sz - rz * sx;
       if (Math.abs(den) < 1e-9) continue;
@@ -524,6 +640,7 @@ export class CityMap {
       if (t < -eA || t > 1 + eA || u < -eB || u > 1 + eB) continue;
       pts[i].push({ t: Math.min(1, Math.max(0, t)) }); pts[j].push({ t: Math.min(1, Math.max(0, u)) });
     }
+    segs.forEach((s, i) => { if (s.lv) for (const x of s.mid) pts[i].push({ t: (x - s.ax) / (s.bx - s.ax), lv: s.lv }); });
     // ロータリー：中心を通る道路は、走る輪（半径 mid）で止める
     const ringEntries = [];
     segs.forEach((s, i) => {
@@ -538,9 +655,9 @@ export class CityMap {
     });
     // 点を作る（近い点はまとめる＝スクランブル交差点）
     const nodes = [];
-    const nodeAt = (x, z, merge = 1.5) => {
-      for (const n of nodes) if (Math.hypot(n.x - x, n.z - z) < merge) return n.id;
-      nodes.push({ id: nodes.length, x, z, edges: [] });
+    const nodeAt = (x, z, merge = 1.5, lv = 0) => {
+      for (const n of nodes) if (n.lv === lv && Math.hypot(n.x - x, n.z - z) < merge) return n.id;
+      nodes.push({ id: nodes.length, x, z, lv, edges: [] });
       return nodes.length - 1;
     };
     const edges = [];
@@ -549,16 +666,16 @@ export class CityMap {
       const A = nodes[a], B = nodes[b];
       const len = Math.hypot(B.x - A.x, B.z - A.z);
       if (len < 0.5) return;
-      const e = { id: edges.length, a, b, kind, width, len, dx: (B.x - A.x) / len, dz: (B.z - A.z) / len, ...extra };
+      const e = { id: edges.length, a, b, kind, width, len, dx: (B.x - A.x) / len, dz: (B.z - A.z) / len, lv: 0, ...extra };
       edges.push(e); A.edges.push(e.id); B.edges.push(e.id);
     };
     segs.forEach((s, i) => {
       const list = pts[i].sort((p, q) => p.t - q.t);
-      const ids = list.map((p) => nodeAt(s.ax + (s.bx - s.ax) * p.t, s.az + (s.bz - s.az) * p.t, p.ringEntry ? 0.5 : 1.5));
+      const ids = list.map((p) => nodeAt(s.ax + (s.bx - s.ax) * p.t, s.az + (s.bz - s.az) * p.t, p.ringEntry ? 0.5 : 1.5, p.lv || 0));
       for (let k = 0; k < list.length - 1; k++) {
         const tm = (list[k].t + list[k + 1].t) / 2;
         if (s.ring && tm > s.ringT[0] && tm < s.ringT[1]) continue; // ロータリーの中は通らない
-        addEdge(ids[k], ids[k + 1], s.kind, s.width);
+        addEdge(ids[k], ids[k + 1], s.kind, s.width, s.lv ? { lv: s.lv } : {});
       }
     });
     // ロータリーの輪：入口の点と、間を埋める点を角度順に並べて一方通行でつなぐ（島が左手＝右側通行の反時計回り）
@@ -589,6 +706,16 @@ export class CityMap {
       n.radius = w / 2 + 1.5;
       n.degree = n.edges.length;
       n.ring = Math.abs(Math.hypot(n.x - RING.x, n.z - RING.z) - RING.mid) < 0.6;
+      n.y = n.lv > 0 ? this.terrain.elevY(n.x) : n.lv < 0 ? 0 : this.groundY(n.x, n.z);
+    }
+    // 高さのある辺の印：flat = 端から端まで高さ 0。grade = いちばん急な傾き
+    for (const e of edges) {
+      e.flat = true; e.grade = 0;
+      let py = this.edgeY(e, 0, true);
+      for (let s = 2; s <= e.len; s += 2) { const y = this.edgeY(e, s, true); if (y !== 0 || py !== 0) e.flat = false; e.grade = Math.max(e.grade, Math.abs(y - py) / 2); py = y; }
+      // 高架の下になる辺（街灯・信号などを置かない）
+      const A = nodes[e.a], B = nodes[e.b];
+      e.under = !e.lv && this.terrain.f.elevated && A.z === ELEV.z && B.z === ELEV.z && A.x >= ELEV.deck0 && B.x <= ELEV.deck1;
     }
     // 辺を方眼に登録（近い道路を探す用）
     const C = 32;
@@ -611,6 +738,13 @@ export class CityMap {
     for (const n of nodes) { const k = Math.floor(n.x / 64) * 4096 + Math.floor(n.z / 64); let l = this.nIndex.get(k); if (!l) this.nIndex.set(k, (l = [])); l.push(n); }
   }
 
+  // 辺の途中（a から t m）の路面の高さ
+  edgeY(e, t, force = false) {
+    if (e.flat && !force) return 0;
+    const A = this.nodes[e.a], x = A.x + e.dx * t, z = A.z + e.dz * t;
+    return e.lv > 0 ? this.terrain.elevY(x) : e.lv < 0 ? 0 : this.groundY(x, z);
+  }
+
   distToEdge(e, x, z) {
     const A = this.nodes[e.a];
     let t = (x - A.x) * e.dx + (z - A.z) * e.dz;
@@ -618,7 +752,13 @@ export class CityMap {
     const px = A.x + e.dx * t, pz = A.z + e.dz * t;
     return { d: Math.hypot(px - x, pz - z), t, px, pz };
   }
-  nearestEdge(x, z, maxR = 4) {
+  // y：高さ。渡すと、高さの違う道（高架の上と下・トンネルと丘の上）を遠いものとして数える。渡さなければ地面の道を優先
+  nearestEdge(x, z, maxR = 4, y) {
+    const far = (e, q) => {
+      if (y === undefined) return e.lv ? 0.01 : 0;
+      const dy = Math.abs(this.edgeY(e, q.t) - y);
+      return dy > 1.5 ? dy * 8 : 0;
+    };
     const C = this.eCell, ci = Math.floor(x / C), cj = Math.floor(z / C);
     for (let r = 0; r <= maxR; r++) {
       let best = null, bd = Infinity;
@@ -626,13 +766,13 @@ export class CityMap {
         if (r > 0 && Math.abs(i - ci) < r && Math.abs(j - cj) < r) continue;
         const l = this.eIndex.get(i * 4096 + j);
         if (!l) continue;
-        for (const e of l) { const q = this.distToEdge(e, x, z); if (q.d < bd) { bd = q.d; best = { e, ...q }; } }
+        for (const e of l) { const q = this.distToEdge(e, x, z); const d = q.d + far(e, q); if (d < bd) { bd = d; best = { e, ...q }; } }
       }
       if (best && (bd < (r + 0.5) * C || r === maxR)) return best;
     }
     // 遠くの海の上など：いちばん近い道路を全部から探す
     let best = null, bd = Infinity;
-    for (const e of this.edges) { const q = this.distToEdge(e, x, z); if (q.d < bd) { bd = q.d; best = { e, ...q }; } }
+    for (const e of this.edges) { const q = this.distToEdge(e, x, z); const d = q.d + far(e, q); if (d < bd) { bd = d; best = { e, ...q }; } }
     return best;
   }
   nodesNear(x, z, r = 1) {
@@ -646,13 +786,19 @@ export class CityMap {
     const px = A.x + e.dx * t, pz = A.z + e.dz * t;
     const fx = e.dx * dir, fz = e.dz * dir;
     // 右 = (-fz, fx)（向き +z のとき右は -x）
-    return { x: px - fz * offset, z: pz + fx * offset, heading: Math.atan2(fx, fz) };
+    const x = px - fz * offset, z = pz + fx * offset;
+    return { x, z, y: e.flat ? 0 : e.lv ? this.edgeY(e, t) : this.groundY(x, z), heading: Math.atan2(fx, fz) };
   }
   lanes(e) { const w = e.width; return e.oneWay ? [-w / 4, w / 4] : [w / 8, (3 * w) / 8]; }
 
   // 点からいちばん近い道路の車線に乗せる（toward の方へ走る向き）
-  snapToLane(x, z, towardX, towardZ, r = Math.random) {
-    const q = this.nearestEdge(x, z);
+  // y：高さ（同じ高さの道を選ぶ）。'any' なら、上下に道が重なる所ではどちらかを乱数で選ぶ（車を出す場所用）
+  snapToLane(x, z, towardX, towardZ, r = Math.random, y) {
+    let q = this.nearestEdge(x, z, 4, y === 'any' ? undefined : y);
+    if (y === 'any' && !q.e.lv && this.zoneAt(x, z)) {
+      const up = (this.eIndex.get(Math.floor(q.px / this.eCell) * 4096 + Math.floor(q.pz / this.eCell)) || []).filter((e) => e.lv);
+      for (const e of up) { const w = this.distToEdge(e, x, z); if (w.d < q.d + 1 && r() < 0.5) { q = { e, ...w }; break; } }
+    }
     const e = q.e;
     let dir = 1;
     if (!e.oneWay) dir = (towardX - q.px) * e.dx + (towardZ - q.pz) * e.dz >= 0 ? 1 : -1;
@@ -660,12 +806,12 @@ export class CityMap {
     const lane = ls[Math.floor(r() * ls.length)];
     const t = Math.min(e.len - 2, Math.max(2, q.t));
     const p = this.lanePoint(e, t, dir, lane);
-    return { x: p.x, z: p.z, heading: p.heading, edge: e.id, dir, lane, t };
+    return { x: p.x, z: p.z, y: p.y, heading: p.heading, edge: e.id, dir, lane, t };
   }
 
   // 目標の点（いちばん近い道路の両端）からの道のりを、すべての交差点について求める（ダイクストラ法）
-  distanceField(x, z) {
-    const q = this.nearestEdge(x, z);
+  distanceField(x, z, y) {
+    const q = this.nearestEdge(x, z, 4, y);
     const N = this.nodes.length;
     const dist = new Float64Array(N).fill(Infinity);
     const heap = [];
@@ -684,7 +830,7 @@ export class CityMap {
     return dist;
   }
 
-  // ── 1m 方眼：0 海 / 1 道路 / 2 歩道 / 3 建物など。当たり判定の余白（建物からの距離）も作る ──
+  // ── 1m 方眼（地面だけ。重なる道は入れない）：0 海・川 / 1 道路 / 2 歩道 / 3 建物など / 4 低い壁や柱（通れないが、向こうは見える）。当たり判定の余白（建物からの距離）も作る ──
   buildRaster() {
     const { x0, z0, w, h } = GRID;
     const land = new Uint8Array(w * h);
@@ -710,7 +856,7 @@ export class CityMap {
     fill(rectPoly(LAND.x0, LAND.z0, LAND.x1, LAND.z1), 1);
     for (const p of PIERS) fill(rectPoly(p.x0, p.z0, p.x1, p.z1), 1);
     for (const b of this.blocks) fill(b.poly, 2);
-    for (const o of this.obstacles) if (o.kind !== 'water') fill(o.poly, 3);
+    for (const o of this.obstacles) if (o.kind !== 'water' && !o.noRaster) fill(o.poly, o.kind === 'river' ? 0 : o.low ? 4 : 3);
     this.land = land;
     // 開けた場所の地図（0 = 外、それ以外 = areas の番号 + 1）。警察が開けた場所で障害物をよけるかの判定と、ミニマップの色づけに使う
     const open = new Uint8Array(w * h);
@@ -719,7 +865,7 @@ export class CityMap {
     // 建物・海からの距離（0.25m 単位、最大 63m）。2 回なめる距離変換（3-4 チャンファー）
     const D = new Uint16Array(w * h);
     const BIG = 60000;
-    for (let i = 0; i < w * h; i++) D[i] = land[i] === 0 || land[i] === 3 ? 0 : BIG;
+    for (let i = 0; i < w * h; i++) D[i] = land[i] === 0 || land[i] >= 3 ? 0 : BIG;
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
       const k = j * w + i; let v = D[k]; if (!v) continue;
       if (i > 0) v = Math.min(v, D[k - 1] + 3);
@@ -748,7 +894,12 @@ export class CityMap {
     if (i < 0 || j < 0 || i >= GRID.w || j >= GRID.h) return -1;
     return this.open[j * GRID.w + i] - 1;
   }
-  clearanceAt(x, z) {
+  // 壁や水までの距離。y を渡すと、その高さの面で調べる（高架の上なら手すりまで、トンネルの中なら壁まで）
+  clearanceAt(x, z, y) {
+    if (y !== undefined && this.zoneAt(x, z)) {
+      const s = this.terrain.surfaceAt(x, z, y, _s, 1, 0);
+      if (s.path) return s.path.half - Math.abs(z - s.path.z);
+    }
     const i = Math.floor(x - GRID.x0), j = Math.floor(z - GRID.z0);
     if (i < 0 || j < 0 || i >= GRID.w || j >= GRID.h) return 0;
     return this.clear[j * GRID.w + i] / 4;

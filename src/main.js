@@ -13,6 +13,8 @@ import { SpeedLines } from './fx/speedlines.js';
 import { Rain } from './fx/rain.js';
 import { ReflectionGlows } from './fx/reflGlows.js';
 import { Game } from './game/game.js';
+import { placeCar } from './game/ground.js';
+import { sightClear, lineClear } from './game/collision.js';
 import { TuningPanel } from './ui/tuning.js';
 import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, nextQuality } from './quality.js';
 import { readFlags, installShaderErrorHook, measureFrame, isBlack, glReport, note, shaderErrors, injectNaN } from './safety.js';
@@ -181,7 +183,7 @@ function pursuitThreat(B) {
   if (game.state !== 'playing') return { threat, threatSide: side };
   const fx = Math.sin(B.heading), fz = Math.cos(B.heading);
   for (const u of game.police.units) {
-    if (u.parked) continue;
+    if (u.parked || Math.abs(u.body.y - B.y) > 3) continue;
     const dx = u.body.x - B.x, dz = u.body.z - B.z, d = Math.hypot(dx, dz);
     if (d > 32 || dx * fx + dz * fz > 2) continue; // 後ろ（と真横）だけ
     const closing = (dx * (B.vx - u.body.vx) + dz * (B.vz - u.body.vz)) / Math.max(1, d) > -1; // 離れていっていない
@@ -216,6 +218,7 @@ function frame(now) {
 
   game.update(rawDt, realDt);
   const B = game.player.body;
+  if (game.respawned) { game.respawned = false; chase.snap(B); }
   if (game.state === 'title') chase.updateTitle(rawDt, B);
   else if (game.state !== 'paused') chase.update(rawDt, B, { nitro: game.player.nitroOn, shake: game.shake, slow: game.slowmo.k, ...pursuitThreat(B) });
 
@@ -230,7 +233,7 @@ function frame(now) {
   const cx = camera.position.x, cz = camera.position.z, yaw = chase.yaw;
   const sirenList = [];
   for (const u of (game.police.byCam || []).slice(0, 2)) {
-    const dx = u.body.x - cx, dz = u.body.z - cz, d = Math.max(1, Math.hypot(dx, dz));
+    const dx = u.body.x - cx, dz = u.body.z - cz, d = Math.max(1, Math.hypot(dx, dz), u.camDist || 0); // camDist：高さのちがいも入れた距離
     const pan = (dz * Math.sin(yaw) - dx * Math.cos(yaw)) / d; // 正 = 右
     const vr = -(dx * (u.body.vx - B.vx) + dz * (u.body.vz - B.vz)) / d; // 正 = 近づいている
     sirenList.push({ dist: d, pan, vr, u });
@@ -369,7 +372,9 @@ window.__NE = {
   debugAI() { return { stuck: game.police.stuckEvents || 0, dists: game.police.units.map((u) => Math.round(u.dist)), speeds: game.police.units.map((u) => Math.round(u.body.speed * 3.6)) }; },
   debugKill() { game.player.health = 0; },
   debugNoWalls(on) { game.debugNoWalls = on; },
-  clear(x, z) { return getMap().clearanceAt(x, z); }, // 検証用：建物からの距離（m）
+  clear(x, z, y) { return getMap().clearanceAt(x, z, y); }, // 検証用：建物からの距離（m）
+  place(x, z, heading, y = 0) { placeCar(game.player.body, x, z, heading, y); chase.snap(game.player.body); }, // 検証用：高さを決めて車を置く
+  placeCar, sightClear, lineClear, // 検証用
   setQuality(q) { applyQuality(q, false); },
   get quality() { return quality; },
   guard,

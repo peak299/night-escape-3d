@@ -46,10 +46,10 @@ export class Pickups {
       const ang = Math.atan2(P.vx, P.vz) || P.heading;
       const a = (initial ? rand(-Math.PI, Math.PI) : ang + rand(-1.2, 1.2));
       const d = initial ? rand(90, 220) : rand(150, 220);
-      const s = snapToLane(P.x + Math.sin(a) * d, P.z + Math.cos(a) * d, P.x, P.z);
-      if (solidAt(s.x, s.z, 3)) continue;
-      it.x = s.x; it.z = s.z; it.active = true;
-      it.group.position.set(it.x, 0, it.z);
+      const s = snapToLane(P.x + Math.sin(a) * d, P.z + Math.cos(a) * d, P.x, P.z, Math.random, 'any');
+      if (solidAt(s.x, s.z, 3, s.y)) continue;
+      it.x = s.x; it.y = s.y; it.z = s.z; it.active = true;
+      it.group.position.set(it.x, it.y, it.z);
       it.group.visible = true;
       return;
     }
@@ -63,7 +63,7 @@ export class Pickups {
       it.icon.rotation.y = it.t * 2.2;
       it.icon.position.y = 1.3 + Math.sin(it.t * 3) * 0.2;
       const d = Math.hypot(it.x - P.x, it.z - P.z);
-      if (d < 3.4) { it.active = false; it.group.visible = false; it.cooldown = rand(6, 12); onCollect(it.kind, KINDS[it.kind].label); }
+      if (d < 3.4 && Math.abs(it.y - (P.y || 0)) < 2.6) { it.active = false; it.group.visible = false; it.cooldown = rand(6, 12); onCollect(it.kind, KINDS[it.kind].label); }
       else if (d > 240) this.place(it, P, false);
     }
   }

@@ -418,8 +418,10 @@ export function createCarModel(opt = {}) {
 
 // 物理状態を見た目へ反映
 export function syncCarModel(model, car, dt) {
-  model.group.position.set(car.x, 0, car.z);
-  model.group.rotation.y = car.heading;
+  model.group.position.set(car.x, car.y || 0, car.z);
+  // 坂の傾き（平地では 0）。向き → 前後 → 左右の順に回す
+  model.group.rotation.set(-(car.pitch || 0), car.heading, car.roll || 0, 'YXZ');
+  model.chassis.position.y = car.sus || 0; // 着地したときの沈み込み
   for (const w of model.wheels) {
     w.spin.rotation.x = car.wheelSpin * (model.spinScale || 1);
     if (w.front) w.pivot.rotation.y = car.wheelAngle;

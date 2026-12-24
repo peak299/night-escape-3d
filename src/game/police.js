@@ -6,13 +6,15 @@
 //  ・見つかっているか：どれかの警察から見える（近い、または見通せる）間は「追跡中」。見えなくなって少したつと
 //    「見失った」になり、最後に見た場所の周りを探す。離れたまま見つからない時間が続くと逃げ切り（evade が 1 になる）。
 //  ・検問：ときどき道の先に、パトカー 2〜3 台を道を横切る向きに止めておく。通り過ぎると追跡に加わる。
+//  ・高さ（5 段階目）：経路・見通し・検問・距離はすべて、同じ高さの面で考える。高架の上と下、トンネルの中と丘の上は別の道。
 //  ・路地は道路のつながりに入っていないので、警察は路地へは経路を引かない（プレイヤーの逃げ道。前のまま）。
 import * as THREE from 'three';
 import { POLICE_BASE } from '../config.js';
 import { getMap } from '../world/map.js';
 import { CarBody } from '../vehicles/carBody.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
-import { lineClear, solidAt, snapToLane, resolveBuildings } from './collision.js';
+import { lineClear, sightClear, solidAt, snapToLane, resolveBuildings } from './collision.js';
+import { groundCar, placeCar, airInput, sameLevel, layerGap } from './ground.js';
 import { clamp, wrapAngle, rand } from '../util.js';
 
 // ── パトランプの実ライト（周りのビルの壁と路面に映る赤・青）の調整用の数値 ──
@@ -25,6 +27,13 @@ const BEACON = {
   closeDim: 0.5, // すぐ近くで弱める割合
   crowd: 0.8, // すぐ近くに何台もいるとき、1 台あたりを弱める強さ
 };
+
+// ── 見える距離（m） ──
+const SIGHT = {
+  near: 48, far: 175, // 近ければ必ず見える／見通しがあれば見える
+  tunnel: 90, tunnelMix: 60, // 両方がトンネルの中／片方だけがトンネルの中（暗くて見えにくい）
+};
+const BLOCK_GRADE = 0.05; // これより急な坂には検問を置かない（傾きの割合）
 
 class Unit {
   constructor(scene) {
@@ -85,10 +94,10 @@ export class PoliceManager {
       const ang = base + (ahead ? rand(-0.9, 0.9) : rand(-1.3, 1.3));
       const dist = near ? rand(55, 80) : ahead ? rand(120, 170) + player.speed * 1.2 : rand(135, 185);
       const px = player.x + Math.sin(ang) * dist, pz = player.z + Math.cos(ang) * dist;
-      const s = snapToLane(px, pz, player.x, player.z);
-      if (solidAt(s.x, s.z, 2.5)) continue;
+      const s = snapToLane(px, pz, player.x, player.z, Math.random, 'any');
+      if (solidAt(s.x, s.z, 2.5, s.y)) continue;
       if (this.units.some((o) => Math.hypot(o.body.x - s.x, o.body.z - s.z) < 14)) continue;
-      this.activate(u, s.x, s.z, s.heading, diff);
+      this.activate(u, s.x, s.z, s.heading, diff, s.y);
       const sp = diff.policeSpeed * 0.6;
       u.body.vx = Math.sin(s.heading) * sp; u.body.vz = Math.cos(s.heading) * sp;
       u.role = ahead ? 'intercept' : this.pickRole(diff);
@@ -97,8 +106,8 @@ export class PoliceManager {
     return null;
   }
 
-  activate(u, x, z, heading, diff) {
-    u.body.reset(x, z, heading);
+  activate(u, x, z, heading, diff, y = 0) {
+    placeCar(u.body, x, z, heading, y);
     u.body.mass = u.baseMass;
     u.body.p.maxSpeed = diff.policeSpeed;
     u.active = true;
@@ -132,9 +141,10 @@ export class PoliceManager {
     }
   }
 
-  plan(u, tx, tz, field) {
+  // ty：目標の高さ。まっすぐ行けるのは、路面をたどって同じ高さに着けるときだけ（高架の下から真上へは向かわず、坂道へ回る）
+  plan(u, tx, tz, field, ty = 0) {
     const b = u.body;
-    if (lineClear(b.x, b.z, tx, tz, 1.4)) return { x: tx, z: tz, direct: true };
+    if (lineClear(b.x, b.z, tx, tz, 1.4, 2, b.y, ty)) return { x: tx, z: tz, direct: true };
     const map = getMap();
     const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
     const cands = [];
@@ -146,7 +156,9 @@ export class PoliceManager {
       cands.push({ n, cost: dn + (field ? field[n.id] : Math.hypot(tx - n.x, tz - n.z)) + (1 - facing) * 18 });
     }
     cands.sort((p, q) => p.cost - q.cost);
-    for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4)) return { x: c.n.x, z: c.n.z, direct: false };
+    for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4, 2, b.y, c.n.y)) return { x: c.n.x, z: c.n.z, direct: false };
+    // どの交差点も見通せない：目標が別の高さなら、いちばん安い交差点へ（真上・真下の目標へ向かって壁を押し続けない）
+    if (cands.length && Math.abs(ty - (b.y || 0)) > 3) { const n = cands[0].n; return { x: n.x, z: n.z, direct: false }; }
     return { x: tx, z: tz, direct: true };
   }
 
@@ -159,7 +171,7 @@ export class PoliceManager {
     if (u.avT <= 0) {
       u.avT = 0.12;
       const L = clamp(Math.abs(b.vF) * 0.8 + 9, 10, 26);
-      const clear = (off) => { const h = desired + off; return lineClear(b.x, b.z, b.x + Math.sin(h) * L, b.z + Math.cos(h) * L, 1.5, 1.5); };
+      const clear = (off) => { const h = desired + off; return lineClear(b.x, b.z, b.x + Math.sin(h) * L, b.z + Math.cos(h) * L, 1.5, 1.5, b.y); };
       let pick = 0;
       if (!clear(0)) {
         const s0 = u.avSign || 1; // 前回選んだ側を優先して、左右にふらつかない
@@ -176,9 +188,9 @@ export class PoliceManager {
   }
 
   // 道路のつながりに沿って、(x, z) から速度の向きへ D m 先の道路の中心の点（交差点ではいちばんまっすぐな道を選ぶ）
-  roadAhead(x, z, vx, vz, D) {
+  roadAhead(x, z, vx, vz, D, y) {
     const m = getMap();
-    const q = m.nearestEdge(x, z);
+    const q = m.nearestEdge(x, z, 4, y);
     if (!q) return null;
     let e = q.e;
     let dir = vx * e.dx + vz * e.dz >= 0 ? 1 : -1;
@@ -190,7 +202,7 @@ export class PoliceManager {
       if (rest <= left) {
         const t = dir > 0 ? along + rest : e.len - along - rest;
         const A = m.nodes[e.a];
-        return { x: A.x + e.dx * t, z: A.z + e.dz * t, dx: e.dx * dir, dz: e.dz * dir, e, t };
+        return { x: A.x + e.dx * t, z: A.z + e.dz * t, y: m.edgeY(e, t), dx: e.dx * dir, dz: e.dz * dir, e, t };
       }
       rest -= left;
       const N = dir > 0 ? e.b : e.a;
@@ -213,15 +225,21 @@ export class PoliceManager {
   tryRoadblock(P, diff) {
     if (P.speed < 18) return false;
     for (const D of [175, 205, 150, 230]) {
-      const r = this.roadAhead(P.x, P.z, P.vx, P.vz, D);
+      const r = this.roadAhead(P.x, P.z, P.vx, P.vz, D, P.y);
       if (!r || r.e.oneWay || r.e.kind === 'ring') continue;
+      // 坂・橋・トンネルには置かない（高架の上の平らな所には置く）
+      if (!r.e.flat) {
+        const m = getMap(), g = (s) => Math.abs(m.edgeY(r.e, clamp(r.t + s, 0, r.e.len)) - r.y);
+        if (r.e.lv < 0 || m.terrain.inRiver(r.x, r.z) || Math.max(g(-8), g(8)) / 8 > BLOCK_GRADE) continue;
+      }
       if (r.t < 16 || r.e.len - r.t < 16) continue; // 交差点のすぐそばは避ける
       const w = r.e.width;
       const nx = -r.dz, nz = r.dx; // 道を横切る向き
-      const n = diff.heat >= 4 && w < 21 ? 3 : 2;
-      const offs = n === 2 ? [-w * 0.26, w * 0.26] : [-w * 0.33, 0, w * 0.33];
+      const n = diff.heat >= 4 && w < 21 && !r.e.lv ? 3 : 2;
+      // 高架は幅がせまく横道も無いので、まん中に 1 台通れるすき間を必ず残す
+      const offs = r.e.lv ? [-(w / 2 - 2.6), w / 2 - 2.6] : n === 2 ? [-w * 0.26, w * 0.26] : [-w * 0.33, 0, w * 0.33];
       const spots = offs.map((o) => ({ x: r.x + nx * o, z: r.z + nz * o }));
-      if (spots.some((s) => solidAt(s.x, s.z, 2))) continue;
+      if (spots.some((s) => solidAt(s.x, s.z, 2, r.y))) continue;
       if (Math.hypot(r.x - P.x, r.z - P.z) < 110) continue;
       // 空きが足りなければ、後ろに離れている車から片付ける（検問のぶん台数が増えすぎないように）
       const limit = diff.policeCount + 1;
@@ -230,11 +248,11 @@ export class PoliceManager {
         ((a.body.x - P.x) * fwdX + (a.body.z - P.z) * fwdZ) - ((b.body.x - P.x) * fwdX + (b.body.z - P.z) * fwdZ));
       while ((this.units.length + n > limit || this.pool.filter((p) => !p.active).length < n) && behindFar.length) this.despawn(behindFar.shift());
       if (this.pool.filter((p) => !p.active).length < n) return false;
-      const rb = { x: r.x, z: r.z, dx: r.dx, dz: r.dz, w, units: [], side: 1, t: 0, hit: false };
+      const rb = { x: r.x, y: r.y, z: r.z, dx: r.dx, dz: r.dz, w, units: [], side: 1, t: 0, hit: false };
       for (const s of spots) {
         const u = this.pool.find((p) => !p.active);
         const h = Math.atan2(nx, nz) + rand(-0.35, 0.35) + (Math.random() < 0.5 ? Math.PI : 0);
-        this.activate(u, s.x, s.z, h, diff);
+        this.activate(u, s.x, s.z, h, diff, r.y);
         u.parked = true;
         u.body.mass = 3.2; // 止まっている車は重い（ぶつかるとこちらが弾かれる）
         u.role = 'chase';
@@ -259,7 +277,7 @@ export class PoliceManager {
     // 検問の線を越えた（車の間・横をすり抜けた）
     if (Math.sign(lon) === -rb.side && Math.abs(lon) < 12 && !rb.crossed) {
       rb.crossed = true;
-      if (Math.abs(lat) < rb.w / 2 + 4) this.events.push({ type: 'roadblockRun', clean: !rb.hit });
+      if (Math.abs(lat) < rb.w / 2 + 4 && Math.abs(P.y - rb.y) < 3) this.events.push({ type: 'roadblockRun', clean: !rb.hit });
     }
     const d = Math.hypot(P.x - rb.x, P.z - rb.z);
     // 通り過ぎて離れたら、止めていた車も追跡に加わる。放っておかれたら片付ける
@@ -270,10 +288,20 @@ export class PoliceManager {
     }
   }
 
-  countNear(x, z, r) {
+  // 同じ高さにいる警察だけを数える（y：高さ）
+  countNear(x, z, r, y = 0) {
     let n = 0;
-    for (const u of this.units) if (Math.hypot(u.body.x - x, u.body.z - z) < r) n++;
+    for (const u of this.units) if (Math.hypot(u.body.x - x, u.body.z - z) < r && Math.abs((u.body.y || 0) - y) < 2.2) n++;
     return n;
+  }
+
+  // 警察 b からプレイヤー P が見えるか（d：水平の距離、near：近ければ見通しを調べずに見える距離）
+  // トンネルの中は暗いので、見える距離が短い
+  sees(b, P, d) {
+    const T = getMap().terrain;
+    const tb = T.inTunnel(b.x, b.z, b.y), tp = T.inTunnel(P.x, P.z, P.y);
+    if (tb !== tp) return d < SIGHT.tunnelMix && sightClear(b.x, b.y, b.z, P.x, P.y, P.z);
+    return d < (tb ? SIGHT.tunnel : SIGHT.far) && sightClear(b.x, b.y, b.z, P.x, P.y, P.z);
   }
 
   update(dt, player, diff, onContact) {
@@ -285,11 +313,12 @@ export class PoliceManager {
     for (const u of this.units) {
       const d = Math.hypot(P.x - u.body.x, P.z - u.body.z);
       u.dist = d;
-      nearest = Math.min(nearest, d);
-      if (d < 48) { seen = true; u.los = true; continue; }
-      if (d > 175) { u.los = false; continue; }
+      nearest = Math.min(nearest, d + layerGap(u.body, P)); // 別の階の警察は、そのぶん遠いとみなす
+      // 近ければ見える。ただし高さが違う・トンネルの中と外のときは、近くても見通しを調べる
+      if (d < SIGHT.near && Math.abs(u.body.y - P.y) < 3 && (u.body.path || null) === (P.path || null)) { seen = true; u.los = true; continue; }
+      if (d > SIGHT.far) { u.los = false; continue; }
       u.losT -= dt;
-      if (u.losT <= 0) { u.losT = 0.12 + Math.random() * 0.05; u.los = lineClear(u.body.x, u.body.z, P.x, P.z, 0.8, 3); }
+      if (u.losT <= 0) { u.losT = 0.12 + Math.random() * 0.05; u.los = this.sees(u.body, P, d); }
       if (u.los) seen = true;
     }
     this.seen = seen;
@@ -298,13 +327,13 @@ export class PoliceManager {
       // 「見失った」と知らせたあとに見つかったときだけ「見つかった」と知らせる（表示がちらつかないように）
       if (this.lostShown) { this.events.push({ type: 'spotted' }); this.lostShown = false; }
       this.known = true; this.engaged = true; this.unseenT = 0;
-      this.lastSeen.x = P.x; this.lastSeen.z = P.z;
+      this.lastSeen.x = P.x; this.lastSeen.z = P.z; this.lastSeen.y = P.y;
       this.evade = Math.max(0, this.evade - dt * 0.6);
     } else {
       this.unseenT += dt;
       if (this.known) {
         // 見えなくなってから少しの間は、まだ追いかけられる（勢いで追う）
-        this.lastSeen.x = P.x + P.vx * 0.9; this.lastSeen.z = P.z + P.vz * 0.9;
+        this.lastSeen.x = P.x + P.vx * 0.9; this.lastSeen.z = P.z + P.vz * 0.9; this.lastSeen.y = P.y;
         if (this.unseenT > 1.4) this.known = false;
       }
       if (this.engaged && !this.lostShown && this.unseenT > 3) { this.lostShown = true; this.events.push({ type: 'lost' }); }
@@ -342,10 +371,10 @@ export class PoliceManager {
     this.fieldT = (this.fieldT || 0) - dt;
     if (this.fieldT <= 0 || !this.field) {
       this.fieldT = 0.3;
-      this.field = known ? map.distanceField(P.x, P.z) : map.distanceField(this.lastSeen.x, this.lastSeen.z);
+      this.field = known ? map.distanceField(P.x, P.z, P.y) : map.distanceField(this.lastSeen.x, this.lastSeen.z, this.lastSeen.y);
       // 回り込み用：プレイヤーの道の先の点と、そこまでの道のり
-      this.ahead = known && P.speed > 12 ? this.roadAhead(P.x, P.z, P.vx, P.vz, clamp(P.speed * 2.4, 45, 120)) : null;
-      this.fieldAhead = this.ahead ? map.distanceField(this.ahead.x, this.ahead.z) : null;
+      this.ahead = known && P.speed > 12 ? this.roadAhead(P.x, P.z, P.vx, P.vz, clamp(P.speed * 2.4, 45, 120), P.y) : null;
+      this.fieldAhead = this.ahead ? map.distanceField(this.ahead.x, this.ahead.z, this.ahead.y) : null;
     }
     const pf = Math.hypot(P.vx, P.vz) > 3 ? Math.atan2(P.vx, P.vz) : P.heading; // プレイヤーの進む向き
     const fX = Math.sin(pf), fZ = Math.cos(pf), lX = Math.cos(pf), lZ = -Math.sin(pf);
@@ -358,9 +387,12 @@ export class PoliceManager {
       // 検問の車は止まったまま（ぶつけられたら少し動く）
       if (u.parked) {
         b.step(dt, { throttle: 0, steer: 0, handbrake: true, nitro: false });
-        resolveBuildings(b, u.contact);
+        resolveBuildings(b, u.contact, true);
+        groundCar(b, dt, true);
         continue;
       }
+      // 川に落ちた車は退場
+      if (b.splash) { this.events.push({ type: 'splash', x: b.x, z: b.z, d }); this.despawn(u); continue; }
       // 遠すぎたら再配置
       if (d > 300) { this.despawn(u); continue; }
       const rx = b.x - P.x, rz = b.z - P.z;
@@ -372,7 +404,8 @@ export class PoliceManager {
       if (u.behindT > diff.leapTime) { this.despawn(u); this.spawn(P, diff, false, true); continue; }
 
       // ── 目標の点を役割で決める ──
-      let tx, tz, field = this.field, speedCap = Infinity;
+      let tx, tz, ty = P.y, field = this.field, speedCap = Infinity;
+      const level = sameLevel(b, P, 4); // 同じ高さにいるか（横に並ぶ・道をふさぐのは、このときだけ）
       u.blocking = false;
       if (!known) {
         // 見失った：最後に見た場所の周りを探す
@@ -382,12 +415,12 @@ export class PoliceManager {
           const a = rand(0, Math.PI * 2), r = rand(0, 45);
           u.sx = this.lastSeen.x + Math.sin(a) * r; u.sz = this.lastSeen.z + Math.cos(a) * r;
         }
-        tx = u.sx; tz = u.sz;
+        tx = u.sx; tz = u.sz; ty = this.lastSeen.y || 0;
         speedCap = diff.policeSpeed * 0.7;
       } else {
         const l = d < 26 ? 0.12 : lead * clamp(d / 60, 0.25, 1);
         tx = P.x + P.vx * l; tz = P.z + P.vz * l;
-        if (u.role === 'flank' && d < 42 && P.speed > 10) {
+        if (u.role === 'flank' && level && d < 42 && P.speed > 10) {
           // 横に並ぶ → 横から体当たり
           const side = Math.sign(lat) || 1;
           if (u.ram > 0 && u.ramKind === 'side') { tx = P.x + P.vx * 0.12; tz = P.z + P.vz * 0.12; }
@@ -398,18 +431,18 @@ export class PoliceManager {
           }
         } else if (u.role === 'intercept' && P.speed > 12) {
           if (lon < -12) u.role = 'chase'; // 追い越された → 後ろから追う
-          else if (lon > 6 && d < 80) {
+          else if (lon > 6 && d < 80 && level) {
             // 前に回り込めた：正面から道をふさぐ（後ろの車と挟み撃ち）
             tx = P.x; tz = P.z;
             speedCap = 20;
             u.blocking = d < 55;
-          } else if (this.ahead) { tx = this.ahead.x; tz = this.ahead.z; field = this.fieldAhead; }
+          } else if (this.ahead) { tx = this.ahead.x; tz = this.ahead.z; ty = this.ahead.y; field = this.fieldAhead; }
         }
       }
       u.replan -= dt;
       if (u.replan <= 0) {
         u.replan = 0.2 + Math.random() * 0.12;
-        const w = this.plan(u, tx, tz, field);
+        const w = this.plan(u, tx, tz, field, map.zoneAt(tx, tz) ? map.terrain.heightAt(tx, tz, ty + 1) : 0); // 目標の点の高さ（少し先の坂の上など）
         u.wp = w; u.direct = w.direct;
       }
       const wx = u.direct ? tx : u.wp.x, wz = u.direct ? tz : u.wp.z;
@@ -431,7 +464,7 @@ export class PoliceManager {
       if (known && d > 110) boost = 1.25; // 画面外では追いつく
       if (u.role === 'flank' && known && lon < 2 && d < 60) boost = Math.max(boost, 1.3); // 横に並ぶために追いつく
       if (u.ram > 0) { u.ram -= dt; boost = u.ramKind === 'side' ? 1.25 : 1.32; throttle = 1; }
-      else if (known && d < 32 && Math.abs(diffA) < 0.45 && u.ramCd <= 0 && Math.random() < diff.aggression * dt * 4) {
+      else if (known && level && d < 32 && Math.abs(diffA) < 0.45 && u.ramCd <= 0 && Math.random() < diff.aggression * dt * 4) {
         u.ram = 1.3; u.ramCd = 4.5 - diff.aggression * 2; u.ramKind = 'rear';
       }
       // 正面で道をふさぐ：ブレーキをかけながら道を横切る向きへ
@@ -453,8 +486,9 @@ export class PoliceManager {
         steer = clamp(diffA * 3, -1, 1);
         boost = 1;
       }
-      b.step(dt, { throttle, steer, handbrake: false, nitro: false, boost });
-      resolveBuildings(b, u.contact);
+      b.step(dt, airInput(b, { throttle, steer, handbrake: false, nitro: false, boost }));
+      resolveBuildings(b, u.contact, true);
+      groundCar(b, dt, true);
       if (u.contact.impact > 6 && onContact) onContact(u.contact, 'police-wall', u);
       u.nearMissCd -= dt;
     }
@@ -473,7 +507,8 @@ export class PoliceManager {
       u.model.lightbar.red.color.setRGB(4 * redOn, 0.02 * redOn, 0.03 * redOn);
       u.model.lightbar.blue.color.setRGB(0.02 * blueOn, 0.15 * blueOn, 3.2 * blueOn);
       u.redOn = redOn; u.blueOn = blueOn;
-      u.camDist = Math.hypot(u.body.x - camPos.x, u.body.z - camPos.z);
+      // 高さのちがう車は、そのぶん遠いとみなす（高架の上の車の赤・青で、下の路面が光らないように）
+      u.camDist = Math.hypot(u.body.x - camPos.x, u.body.z - camPos.z) + Math.max(0, Math.abs((u.body.y || 0) - (camPos.y - 2.6)) - 3) * 4;
       sorted.push(u);
     }
     sorted.sort((a, b) => a.camDist - b.camDist);
@@ -485,7 +520,7 @@ export class PoliceManager {
       const u = sorted[i];
       if (!u) { l.intensity = 0; return; }
       const c = close[i];
-      l.position.set(u.body.x, BEACON.y + BEACON.yNear * c, u.body.z);
+      l.position.set(u.body.x, (u.body.y || 0) + BEACON.y + BEACON.yNear * c, u.body.z);
       const red = u.redOn > u.blueOn;
       l.color.setRGB(red ? 1 : 0.1, red ? 0.05 : 0.25, red ? 0.05 : 1);
       // 近いほど強く：周りのビルの壁に赤・青がはっきり映る。ただしカメラのすぐ近くでは上の BEACON のとおり抑える
@@ -495,9 +530,11 @@ export class PoliceManager {
     });
   }
 
-  nearest(px, pz) {
+  // いちばん近い警察。y を渡すと、同じ高さにいる車だけ
+  nearest(px, pz, y) {
     let best = null, bd = Infinity;
     for (const u of this.units) {
+      if (y !== undefined && Math.abs((u.body.y || 0) - y) > 2.2) continue;
       const d = Math.hypot(u.body.x - px, u.body.z - pz);
       if (d < bd) { bd = d; best = u; }
     }
