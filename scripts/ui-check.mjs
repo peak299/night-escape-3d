@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
-const PORT = 4177;
+const PORT = Number(process.env.PORT || 4177);
 const BASE = process.env.BASE_URL || `http://localhost:${PORT}/`;
 const server = process.env.BASE_URL ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'pipe', detached: true });
 process.on('exit', () => { try { server && process.kill(-server.pid, 'SIGTERM'); } catch {} });

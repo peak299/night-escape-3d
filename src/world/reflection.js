@@ -5,6 +5,9 @@
 //   2（高）   … 解像度 半分、13 回読み。路面に水たまり、水たまりと水面に雨の波紋
 //   1（標準） … 解像度 1/4、7 回読み。水たまりはあるが波紋は無し
 //   0（低）   … 映り込みなし。鏡像カメラは回さず、路面のシェーダーにも水たまりを足さない
+// 高さ（5 段階目）：鏡は 1 枚だけなので、プレイヤーの車が走っている面（坂ならその傾きも）を鏡にする。
+//   鏡の面から離れた高さの路面（高架の下の道・坂の先など）は、映り込みを消す。坂では少し弱める。
+//   屋根のある場所（トンネルの中・高架の下）は乾いた路面：水たまりと波紋をなくし、映り込みもほとんど消す。
 import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
 import { mulberry32 } from '../util.js';
@@ -67,7 +70,7 @@ export class WetReflection {
     this.cam.matrixAutoUpdate = false;
     this.cam.matrixWorldAutoUpdate = false;
     this.cam.layers.set(LAYER_GLOW);
-    this.mirror = new THREE.Matrix4().makeScale(1, -1, 1);
+    this.mirror = new THREE.Matrix4().makeScale(1, -1, 1); // setPlane で、車のいる面に合わせて変わる
     this.flip = new THREE.Matrix4().makeScale(1, -1, 1);
     this.uniforms = {
       tReflect: { value: this.rt.texture },
@@ -76,6 +79,10 @@ export class WetReflection {
       tPuddle: { value: makePuddleTexture() },
       uRainAmount: { value: 1.0 }, // 雨の強さ（0〜2）。波紋の濃さに使う
       uRainTime: { value: 0 },
+      uPlane: { value: new THREE.Vector4(0, 1, 0, 0) }, // 鏡の面：法線と、原点からの距離
+      uSlopeDim: { value: 1 }, // 坂で弱める割合（平地は 1）
+      uRoof: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] }, // 屋根のある四角（x0, z0, x1, z1）
+      uRoofY: { value: new THREE.Vector2(-1e3, -1e3) }, // その屋根の高さ（これより下が乾いている）
     };
     this.enabled = true;
     this.mode = 1;
@@ -86,6 +93,25 @@ export class WetReflection {
     const k = RT_SCALE[this.mode];
     this.rt.setSize(Math.max(4, Math.floor(w * k)), Math.max(4, Math.floor(h * k)));
     this.uniforms.uResolution.value.set(w, h);
+  }
+
+  // 屋根のある場所（terrain.js の roofs、最大 2 つ）
+  setRoofs(roofs) {
+    roofs.slice(0, 2).forEach((r, i) => { this.uniforms.uRoof.value[i].set(r.x0, r.z0, r.x1, r.z1); this.uniforms.uRoofY.value.setComponent(i, r.y); });
+  }
+
+  // 鏡の面を、点 (x, y, z) を通り、傾き (gx, gz) の面にする（平地では y = 0・傾き 0 で、今までと同じ）
+  setPlane(x, y, z, gx, gz) {
+    if (![x, y, z, gx, gz].every(Number.isFinite)) return;
+    const l = Math.hypot(gx, 1, gz), nx = -gx / l, ny = 1 / l, nz = -gz / l, d = nx * x + ny * y + nz * z;
+    this.uniforms.uPlane.value.set(nx, ny, nz, d);
+    this.uniforms.uSlopeDim.value = 1 - Math.min(0.6, Math.hypot(gx, gz) * 2.5);
+    // 面 n・p = d についての鏡映：p' = p - 2 (n・p - d) n
+    this.mirror.set(
+      1 - 2 * nx * nx, -2 * nx * ny, -2 * nx * nz, 2 * d * nx,
+      -2 * ny * nx, 1 - 2 * ny * ny, -2 * ny * nz, 2 * d * ny,
+      -2 * nz * nx, -2 * nz * ny, 1 - 2 * nz * nz, 2 * d * nz,
+      0, 0, 0, 1);
   }
 
   // 画質が変わったら、映り込みを読む材質のシェーダーを作り直す（このあと setSize を呼ぶこと）
@@ -104,25 +130,37 @@ export class WetReflection {
       const mode = this.mode;
       const wetGround = puddles && mode > 0;
       const ripple = mode === 2 && (puddles || water);
-      const world = wetGround || ripple;
+      const world = mode > 0;
       Object.assign(shader.uniforms, this.uniforms);
       let fs = shader.fragmentShader;
       if (world) {
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec2 vWetXZ;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+          .replace('#include <common>', '#include <common>\nvarying vec3 vWetP;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       }
       fs = fs.replace('#include <common>', `#include <common>
           uniform sampler2D tReflect; uniform vec2 uResolution; uniform float uReflStrength;
-          ${world ? 'varying vec2 vWetXZ;' : ''}
+          ${world ? `varying vec3 vWetP; uniform vec4 uPlane; uniform float uSlopeDim; uniform vec4 uRoof[2]; uniform vec2 uRoofY;
+          #define vWetXZ vWetP.xz
+          // 屋根の下か（0〜1。ふちの 1.5m はなめらかに）
+          float underRoof(vec3 p) {
+            float k = 0.0;
+            for (int i = 0; i < 2; i++) {
+              vec2 a = smoothstep(vec2(0.0), vec2(1.5), p.xz - uRoof[i].xy), b = smoothstep(vec2(0.0), vec2(1.5), uRoof[i].zw - p.xz);
+              float top = i == 0 ? uRoofY.x : uRoofY.y;
+              k = max(k, a.x * a.y * b.x * b.y * step(p.y, top));
+            }
+            return k;
+          }` : ''}
           ${wetGround ? 'uniform sampler2D tPuddle;' : ''}
           ${ripple ? `uniform float uRainAmount, uRainTime;${RIPPLE_GLSL}` : ''}`);
       if (wetGround) {
         fs = fs
           // 水たまり：暗く、つるつるに、表面は平らに。水たまりの外は「濡れているが、ぼんやり映る」路面にする
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          float puddle = smoothstep(0.42, 0.6, texture2D(tPuddle, vWetXZ / ${PUDDLE_TILE.toFixed(1)}).r);
-          roughnessFactor = mix(max(roughnessFactor, 0.34), 0.06, puddle); // 水たまりの外は少しざらつかせて、差が見えるように
+          float dryK = underRoof(vWetP);
+          float puddle = smoothstep(0.42, 0.6, texture2D(tPuddle, vWetXZ / ${PUDDLE_TILE.toFixed(1)}).r) * (1.0 - dryK) * smoothstep(0.55, 1.0, uSlopeDim);
+          roughnessFactor = mix(max(roughnessFactor, mix(0.34, 0.62, dryK)), 0.06, puddle); // 水たまりの外は少しざらつかせて、差が見えるように
           diffuseColor.rgb *= 1.0 - 0.5 * puddle;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
           normal = normalize(mix(normal, nonPerturbedNormal, puddle * 0.95));`);
@@ -137,10 +175,15 @@ export class WetReflection {
             float wet = clamp(1.0 - roughnessFactor * 1.4, 0.0, 1.0);
             float spread = 0.008 + roughnessFactor * 0.03;
             float boost = 1.0;
-            ${wetGround ? 'spread = mix(spread, 0.0035, puddle); boost = 1.0 + puddle * 0.9;' : ''}
+            ${!world ? '' : water ? `
+            // 水面：鏡の面からは少し下にある。車がずっと高い所にいるときだけ消す
+            boost *= 1.0 - smoothstep(4.0, 9.0, abs(dot(uPlane.xyz, vWetP) - uPlane.w));` : `
+            // 鏡の面（車のいる面）から離れた高さの路面には、正しい映り込みが作れないので消す。坂と屋根の下では弱める
+            boost *= (1.0 - smoothstep(0.45, 1.3, abs(dot(uPlane.xyz, vWetP) - uPlane.w))) * uSlopeDim * (1.0 - 0.8 * ${wetGround ? 'dryK' : 'underRoof(vWetP)'});`}
+            ${wetGround ? 'spread = mix(spread, 0.0035, puddle); boost *= 1.0 + puddle * 0.9;' : ''}
             ${ripple ? `
             float near = 1.0 - smoothstep(18.0, 40.0, length(vViewPosition));
-            float amount = near * min(uRainAmount, 2.0) * ${puddles ? 'puddle' : '1.0'};
+            float amount = near * min(uRainAmount, 2.0) * ${puddles ? 'puddle' : '(1.0 - underRoof(vWetP))'};
             if (amount > 0.001) {
               vec2 rp = rippleAt(vWetXZ * 1.4, uRainTime) + rippleAt(vWetXZ * 1.4 + vec2(0.37, 0.61), uRainTime + 0.5);
               suv += rp * 0.008 * amount;

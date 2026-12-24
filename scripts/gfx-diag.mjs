@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const PORT = 4175;
+const PORT = Number(process.env.PORT || 4175);
 const BASE = process.env.BASE_URL || `http://localhost:${PORT}/`;
 const OUT = 'screenshots/diag';
 mkdirSync(OUT, { recursive: true });

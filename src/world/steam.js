@@ -74,7 +74,7 @@ export class Steam {
     const n = Math.min(this.max, list.length);
     for (let i = 0; i < n; i++) for (let k = 0; k < PUFFS; k++) {
       const o = (i * PUFFS + k) * 4;
-      this.src[o] = list[i].x; this.src[o + 1] = 0.1; this.src[o + 2] = list[i].z; this.src[o + 3] = k / PUFFS + (i * 0.37) % 1;
+      this.src[o] = list[i].x; this.src[o + 1] = 0.1 + (list[i].y || 0); this.src[o + 2] = list[i].z; this.src[o + 3] = k / PUFFS + (i * 0.37) % 1;
     }
     this.mesh.geometry.instanceCount = n * PUFFS;
     this.attr.needsUpdate = true;

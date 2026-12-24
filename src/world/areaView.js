@@ -161,7 +161,7 @@ const FEATURE = {
     for (const w of f.list) {
       const B = city.B(w.x, w.z, 'curb');
       B.obox(w.x, 0.27, w.z, w.len, w.h, w.thick, w.ux, w.uz, f.col);
-      city.B(w.x, w.z, 'metal').obox(w.x, 0.27 + w.h, w.z, w.len + 0.1, 0.12, w.thick + 0.15, w.ux, w.uz, [0.34, 0.34, 0.36]);
+      city.B(w.x, w.z, 'metal', true).obox(w.x, 0.27 + w.h, w.z, w.len + 0.1, 0.12, w.thick + 0.15, w.ux, w.uz, [0.34, 0.34, 0.36]);
     }
   },
   // 記念碑：段のある台の上に細い石柱。てっぺんが光る

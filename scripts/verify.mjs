@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const PORT = 4173;
+const PORT = Number(process.env.PORT || 4173);
 // BASE_URL を指定すると、その URL（公開版など）を検証する
 // .html で終わる URL（例: file:///…/night-escape-3d-play.html）なら、その 1 ファイル版を開く
 const BASE = process.env.BASE_URL;
@@ -17,7 +17,7 @@ const URL = !BASE ? `http://localhost:${PORT}/?test=1` : /\.html$/.test(BASE) ? 
 const OUT = 'screenshots';
 mkdirSync(OUT, { recursive: true });
 
-const server = BASE ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'pipe' });
+const server = BASE ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'pipe' });
 const stop = () => { try { server && server.kill('SIGTERM'); } catch {} };
 process.on('exit', stop);
 

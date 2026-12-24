@@ -114,7 +114,7 @@ export class PoliceManager {
     u.parked = false;
     u.model.group.visible = true;
     u.wp = { x, z }; u.direct = true;
-    u.replan = 0; u.stuck = 0; u.reverse = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = ''; u.avOff = 0; u.avT = 0; u.avSign = 1;
+    u.replan = 0; u.stuck = 0; u.reverse = 0; u.fwd = 0; u.revBlock = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = ''; u.avOff = 0; u.avT = 0; u.avSign = 1;
     u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999; u.losT = 0; u.los = false;
     u.searchT = 0; u.sx = x; u.sz = z; u.blocking = false; u.role = 'chase';
     u.lightPhase = Math.random();
@@ -476,15 +476,19 @@ export class PoliceManager {
         throttle = vF > 3 ? -1 : 0.15;
       }
       // 後ろ向きで低速 → バックで向きを変える
-      if (!u.blocking && Math.abs(diffA) > 2.2 && Math.abs(vF) < 7 && u.reverse <= 0) u.reverse = 0.9;
+      u.fwd = Math.max(0, u.fwd - dt);
+      if (!u.blocking && Math.abs(diffA) > 2.2 && Math.abs(vF) < 7 && u.reverse <= 0 && u.fwd <= 0) u.reverse = 0.9;
       // スタック検知
-      if (!u.blocking && Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > 1.0) { u.reverse = 0.9; u.stuck = 0; this.stuckEvents = (this.stuckEvents || 0) + 1; } }
+      if (!u.blocking && Math.abs(vF) < 2 && u.reverse <= 0) { u.stuck += dt; if (u.stuck > (u.fwd > 0 ? 0.5 : 1.0)) { u.reverse = 0.9; u.fwd = 0; u.stuck = 0; this.stuckEvents = (this.stuckEvents || 0) + 1; } }
       else u.stuck = Math.max(0, u.stuck - dt);
       if (u.reverse > 0) {
         u.reverse -= dt;
         throttle = -1;
         steer = clamp(diffA * 3, -1, 1);
         boost = 1;
+        // 後ろが壁でつかえて下がれない：バックを繰り返して壁を押し続けないよう、しばらく前へ出ながら向きを変える
+        u.revBlock = Math.abs(vF) < 1.2 ? u.revBlock + dt : 0;
+        if (u.revBlock > 0.35) { u.reverse = 0; u.revBlock = 0; u.fwd = 1.1; }
       }
       b.step(dt, airInput(b, { throttle, steer, handbrake: false, nitro: false, boost }));
       resolveBuildings(b, u.contact, true);

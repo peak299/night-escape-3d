@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
 import { mulberry32, hash2 } from '../util.js';
 import { getMap, SIDEWALK, RING, LAND, PIERS, ALLEY_WIDTH, pointInPoly, districtAt } from './map.js';
+import { HillGrid, HILL } from './terrain.js';
 import { makeFacadeTextures, makeSignAtlas, WIN_U, WIN_V, FACADE_STYLES } from './textures.js';
 import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture, makeRoofTexture } from './detailTextures.js';
 import { makeAsphaltTextures, makeManholeTexture, makeFireEscapeTexture, makeBillboardAtlas, makeWaterNormal, makePlazaTexture, makeCobbleTexture, makeGravelTexture } from './cityTextures.js';
@@ -27,7 +28,23 @@ const STEAM_N = { high: 16, standard: 7, low: 0, min: 0 };
 // 位置・法線・UV・色を貯めて BufferGeometry を作るヘルパー
 // 材質をまとめて描画回数を減らすため、curCol（色を指定しなかった面の色）と uvMap（テクスチャの一部への付け替え）を持てる
 class GeoBuilder {
-  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.curCol = null; this.uvMap = null; }
+  // dy：これから足す形をまるごと持ち上げる高さ。drape：HillGrid を入れると、形を升目で切って丘の面に沿わせる（0 と null なら今までどおり）
+  constructor() { this.p = []; this.n = []; this.uv = []; this.c = []; this.curCol = null; this.uvMap = null; this.dy = 0; this.drape = null; }
+  // 丘に沿わせた三角形：升目で切り、各点に地面の高さを足す。上を向いた面は、なめらかな坂の法線にする
+  drapeTri(P, T, n, col) {
+    const D = this.drape, up = n[1] > 0.9;
+    D.split([0, 1, 2].map((i) => [P[i][0], P[i][1], P[i][2], T[i][0], T[i][1]]), (q) => {
+      const v = q.map((a) => {
+        let N = n;
+        if (up) { const [gx, gz] = D.grad(a[0], a[2]), l = Math.hypot(gx, 1, gz); N = [-gx / l, 1 / l, -gz / l]; }
+        return [a[0], a[1] + D.y(a[0], a[2]), a[2], a[3], a[4], N];
+      });
+      for (let i = 1; i + 1 < v.length; i++) for (const a of [v[0], v[i], v[i + 1]]) {
+        this.p.push(a[0], a[1], a[2]); this.n.push(a[5][0], a[5][1], a[5][2]); this.uv.push(a[3], a[4]);
+        if (col) this.c.push(col[0], col[1], col[2]);
+      }
+    });
+  }
   // o: 原点, u: 右方向, v: 上方向（法線は u×v）
   face(o, u, v, uv = [0, 0, 1, 1], col = null) {
     if (!col) col = this.curCol;
@@ -36,8 +53,13 @@ class GeoBuilder {
     const l = Math.hypot(nx, ny, nz) || 1;
     const P = [o, [o[0] + u[0], o[1] + u[1], o[2] + u[2]], [o[0] + u[0] + v[0], o[1] + u[1] + v[1], o[2] + u[2] + v[2]], [o[0] + v[0], o[1] + v[1], o[2] + v[2]]];
     const T = [[uv[0], uv[1]], [uv[2], uv[1]], [uv[2], uv[3]], [uv[0], uv[3]]];
+    if (this.drape) {
+      const N = [nx / l, ny / l, nz / l];
+      this.drapeTri([P[0], P[1], P[2]], [T[0], T[1], T[2]], N, col); this.drapeTri([P[0], P[2], P[3]], [T[0], T[2], T[3]], N, col);
+      return;
+    }
     for (const i of [0, 1, 2, 0, 2, 3]) {
-      this.p.push(P[i][0], P[i][1], P[i][2]); this.n.push(nx / l, ny / l, nz / l); this.uv.push(T[i][0], T[i][1]);
+      this.p.push(P[i][0], P[i][1] + this.dy, P[i][2]); this.n.push(nx / l, ny / l, nz / l); this.uv.push(T[i][0], T[i][1]);
       if (col) this.c.push(col[0], col[1], col[2]);
     }
   }
@@ -45,7 +67,8 @@ class GeoBuilder {
     if (!col) col = this.curCol;
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
-    for (const [p, t] of [[a, ua], [b, ub], [c, uc]]) { this.p.push(p[0], p[1], p[2]); this.n.push(nx / l, ny / l, nz / l); this.uv.push(t[0], t[1]); if (col) this.c.push(col[0], col[1], col[2]); }
+    if (this.drape) { this.drapeTri([a, b, c], [ua, ub, uc], [nx / l, ny / l, nz / l], col); return; }
+    for (const [p, t] of [[a, ua], [b, ub], [c, uc]]) { this.p.push(p[0], p[1] + this.dy, p[2]); this.n.push(nx / l, ny / l, nz / l); this.uv.push(t[0], t[1]); if (col) this.c.push(col[0], col[1], col[2]); }
   }
   // 直方体（底面なし）
   box(cx, y0, cz, w, h, d, col = null, sideUV = null, top = true) {
@@ -111,10 +134,13 @@ const MAT_OPTS = {
   cobble: { receive: true }, gravel: { receive: true }, pond: {},
   deco: { glow: true, noLow: true, highOnly: true }, // 噴水の水柱など：「高」だけ
 };
+// 丘の面に沿わせる材質（地面に敷く物）。ほかの材質は、形を保ったまま足元の高さへ持ち上げる
+const DRAPE = new Set(['sidewalk', 'curb', 'mark', 'decals', 'manhole', 'parking', 'grass', 'hedge', 'cobble', 'gravel', 'asphalt']);
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 // まとめた材質の中での色とテクスチャの場所（lit のテクスチャ：上半分 0.5〜1 が看板、0.25〜0.5 の帯に店の看板・ビジョン・庇）
 const ALIAS = {
   cornice: { to: 'plain', col: lin(0x34363d) }, metal: { to: 'plain', col: lin(0x2c2f36) }, curb: { to: 'plain', col: lin(0x6a6a70) },
+  plinth: { to: 'plain', col: [0.075, 0.065, 0.06] }, // 坂の途中の建物の土台
   seawall: { to: 'plain', col: lin(0x3a3c42) }, paint: { to: 'plain', col: [0.5, 0.5, 0.5] }, tile: { to: 'plain', col: [0.13, 0.15, 0.2] },
   hedge: { to: 'plain', col: lin(0x1c3320) }, asphalt: { to: 'plain', col: lin(0x1b1c21) },
   signs: { to: 'lit', col: [1.9, 1.9, 1.9], uv: (u) => [u[0], 0.5 + 0.5 * u[1], u[2], 0.5 + 0.5 * u[3]] },
@@ -189,11 +215,11 @@ export class City {
     road.map.repeat.set(32, 32); road.roughness.repeat.set(32, 32);
     this.roadMat = new THREE.MeshStandardMaterial({ map: road.map, roughnessMap: road.roughness, normalMap: asphalt, normalScale: new THREE.Vector2(0.15, 0.15), roughness: 0.85, metalness: 0.15, envMapIntensity: 1.2 });
     if (reflection) reflection.patch(this.roadMat, 0.6, { puddles: true });
+    this.T = this.map.terrain;
+    this.hill = this.T.f.hill ? new HillGrid(this.T) : null;
+    this.baseY = null; // 数を入れると、B() と prop() がその高さに持ち上げる（建物 1 棟ぶんなど）
     const G = new GeoBuilder();
-    const uvs = 1280;
-    const groundRect = (x0, z0, x1, z1) => G.face([x0, 0, z1], [x1 - x0, 0, 0], [0, 0, z0 - z1], [(x0 + 640) / uvs, (z1 + 640) / uvs, (x1 + 640) / uvs, (z0 + 640) / uvs]);
-    groundRect(LAND.x0, LAND.z0, LAND.x1, LAND.z1);
-    for (const p of PIERS) groundRect(p.x0, p.z0, p.x1, p.z1);
+    this.buildGround(G);
     this.ground = new THREE.Mesh(G.build(), this.roadMat);
     this.ground.receiveShadow = true;
     scene.add(this.ground);
@@ -236,10 +262,45 @@ export class City {
     scene.add(this.landmark);
   }
 
+  // ── 地面のメッシュ：高さのある四角（丘・川・高架の坂道）をくりぬいた平地 ＋ 丘の升目 ──
+  // すべて同じアスファルトの材質なので、1 回で描ける
+  buildGround(G) {
+    const uvs = 1280, T = this.T;
+    const rect = (x0, z0, x1, z1, y = 0) => G.face([x0, y, z1], [x1 - x0, 0, 0], [0, 0, z0 - z1], [(x0 + 640) / uvs, (z1 + 640) / uvs, (x1 + 640) / uvs, (z0 + 640) / uvs]);
+    const holes = [];
+    if (T.f.hill) holes.push([HILL.x0, HILL.z0, HILL.x1, HILL.z1]);
+    const cut = (r, hs) => {
+      const h = hs.find((q) => q[0] < r[2] && q[2] > r[0] && q[1] < r[3] && q[3] > r[1]);
+      if (!h) { rect(...r); return; }
+      const rest = hs.filter((q) => q !== h), [x0, z0, x1, z1] = r, hz0 = Math.max(z0, h[1]), hz1 = Math.min(z1, h[3]);
+      if (h[1] > z0) cut([x0, z0, x1, h[1]], rest);
+      if (h[3] < z1) cut([x0, h[3], x1, z1], rest);
+      if (h[0] > x0) cut([x0, hz0, h[0], hz1], rest);
+      if (h[2] < x1) cut([h[2], hz0, x1, hz1], rest);
+    };
+    cut([LAND.x0, LAND.z0, LAND.x1, LAND.z1], holes);
+    for (const p of PIERS) rect(p.x0, p.z0, p.x1, p.z1);
+    // 継ぎ目に髪の毛ほどのすき間が見えないよう、くりぬいた縁の下に細い帯を敷く
+    for (const [x0, z0, x1, z1] of holes) { rect(x0 - 1, z0 - 1, x1 + 1, z0 + 0.3, -0.03); rect(x0 - 1, z1 - 0.3, x1 + 1, z1 + 1, -0.03); rect(x0 - 1, z0, x0 + 0.3, z1, -0.03); rect(x1 - 0.3, z0, x1 + 1, z1, -0.03); }
+    if (this.hill) {
+      const { xs, zs, h } = this.hill;
+      const V = (i, j) => { const x = xs[i], z = zs[j], [gx, gz] = this.hill.grad(x, z), l = Math.hypot(gx, 1, gz); return [x, h[i][j], z, -gx / l, 1 / l, -gz / l]; };
+      const put = (v) => { G.p.push(v[0], v[1], v[2]); G.n.push(v[3], v[4], v[5]); G.uv.push((v[0] + 640) / uvs, (v[2] + 640) / uvs); };
+      for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < zs.length; j++) {
+        const mx = (xs[i] + xs[i + 1]) / 2, mz = (zs[j] + zs[j + 1]) / 2;
+        if (T.inCut(mx, mz)) { rect(xs[i], zs[j], xs[i + 1], zs[j + 1]); continue; } // トンネル前後の切り通しの床
+        const a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1);
+        for (const v of [a, d, b, a, c, d]) put(v);
+      }
+    }
+  }
+  // 地面の見た目の高さ（小物・建物の足元）
+  hy(x, z) { return this.hill ? this.hill.y(x, z) : 0; }
+
   // チャンクごと・材質ごとの GeoBuilder。
   // 色だけ違う材質（コーニス・金属・縁石・岸壁・塗装・瓦・生け垣）は 'plain'（頂点カラー）に、
   // 光る物（看板・店の看板・大型ビジョン・ネオン・庇）は 1 枚のテクスチャにまとめた 'lit' に入れる（描画回数を減らす）
-  B(x, z, mat) {
+  B(x, z, mat, drape = false) {
     const ci = Math.floor(x / CHUNK), cj = Math.floor(z / CHUNK), key = ci * 4096 + cj;
     let ch = this.chunks.get(key);
     if (!ch) { ch = { ci, cj, x: (ci + 0.5) * CHUNK, z: (cj + 0.5) * CHUNK, b: {}, meshes: [] }; this.chunks.set(key, ch); }
@@ -248,9 +309,12 @@ export class City {
     const g = ch.b[k] || (ch.b[k] = new GeoBuilder());
     g.curCol = al ? al.col : null;
     g.uvMap = al ? al.uv || null : null;
+    // 丘の上：敷く物は面に沿わせ、立つ物は足元の高さへ持ち上げる
+    g.drape = this.hill && (DRAPE.has(mat) || drape) && this.hill.over(x - 130, z - 130, x + 130, z + 130) ? this.hill : null;
+    g.dy = g.drape ? 0 : this.baseY !== null ? this.baseY : this.hy(x, z);
     return g;
   }
-  prop(t, x, y, z, o = {}) { this.propList.push({ t, x, y, z, ...o }); }
+  prop(t, x, y, z, o = {}) { this.propList.push({ t, x, y: y + (this.baseY !== null ? this.baseY : this.hy(x, z)), z, ...o }); }
 
   // ── 歩道の板と縁石 ──
   buildBlocks() {
@@ -266,7 +330,15 @@ export class City {
     for (const lot of this.map.lots) {
       if (lot.kind === 'parking') this.buildParking(lot);
       else if (lot.kind === 'park') this.buildPark(lot);
-      else this.buildBuilding(lot);
+      else {
+        // 坂の途中の建物：床を、敷地のいちばん高い所に近い高さにそろえ、低い側は土台の壁でうめる
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < lot.poly.length; i++) { const p = lot.poly[i], q = lot.poly[(i + 1) % lot.poly.length]; for (const k of [0, 0.5]) { const y = this.hy(p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k); lo = Math.min(lo, y); hi = Math.max(hi, y); } }
+        this.baseY = hi - lo > 1.2 ? lo + (hi - lo) * 0.75 : hi;
+        this.buildBuilding(lot);
+        if (hi - lo > 0.02) { const [cx, cz] = centroid(lot.poly); this.B(cx, cz, 'plinth').walls(lot.poly, lo - this.baseY - 0.2, 0.3); }
+        this.baseY = null;
+      }
     }
   }
 
@@ -631,7 +703,7 @@ export class City {
         const off = (rngE() < 0.5 ? -1 : 1) * e.width * (0.15 + rngE() * 0.2);
         const x = A.x + d[0] * s - d[1] * off, z = A.z + d[1] * s + d[0] * off;
         this.B(x, z, 'manhole').face([x - 0.55, 0.018, z + 0.55], [1.1, 0, 0], [0, 0, -1.1]);
-        this.manholes.push({ x, z, d: districtAt(x, z) });
+        this.manholes.push({ x, y: this.hy(x, z), z, d: districtAt(x, z) });
       }
       this.streetFurniture(e, A, d, mx, mz);
     }
@@ -757,7 +829,9 @@ export class City {
 
   // 電線：たるんだ線を、十字に交わる 2 枚の細い板で作る（どの方向から見ても見える）
   wire(p0, p1, sag) {
+    if (this.hill) { p0 = [p0[0], p0[1] + this.hy(p0[0], p0[2]), p0[2]]; p1 = [p1[0], p1[1] + this.hy(p1[0], p1[2]), p1[2]]; }
     const B = this.B((p0[0] + p1[0]) / 2, (p0[2] + p1[2]) / 2, 'wire');
+    B.dy = 0; // 両端の高さはもう足してある
     const n = 6, w = 0.065;
     const dx = p1[0] - p0[0], dz = p1[2] - p0[2], L = Math.hypot(dx, dz) || 1;
     const lx = (-dz / L) * w, lz = (dx / L) * w;

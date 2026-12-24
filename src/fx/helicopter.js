@@ -1,11 +1,12 @@
 // 警察のヘリコプター（画質「高」だけ）。上空からサーチライトでプレイヤーを照らす。
 // 描画を増やしすぎないよう、部品は 5 つだけ：機体（形を 1 つにまとめた）・ローター・点滅灯・光の柱・地面の光の円。
 // 本物のライト（SpotLight）は使わない（ライトの数が変わるとすべての材質のシェーダーが作り直しになり、重くなるため）。
-// 地面の光の円は、町が平ら（y = 0）なので、道路の上に重ねた明るい板で表す。
+// 地面の光の円は、道路の上に重ねた明るい板で表す（坂ではその傾きに合わせる）。
 // ヘリは見た目と音だけで、捕まる・逃げ切りのルールには関係しない（画質で遊びやすさが変わらないように）。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { radialTexture } from '../vehicles/carModel.js';
+import { getMap } from '../world/map.js';
 import { clamp, damp, dampAngle } from '../util.js';
 
 const ALT = 46; // 飛ぶ高さ（m）
@@ -137,7 +138,10 @@ export class Helicopter {
     const on = show ? clamp((ALT + 30 - this.y) / 30, 0, 1) : 0;
     // 光の柱：ヘリの下 → 狙った地面へ向ける
     const ox = this.x, oy = this.y - 1.6, oz = this.z;
-    const dx = this.aim.x - ox, dy = -oy, dz = this.aim.z - oz;
+    // 光が当たる面：上から見ていちばん上の路面（高架の上・丘の上）。坂では光の円もその傾きに合わせる
+    const map = getMap(), T = map.terrain, zone = map.zoneAt(this.aim.x, this.aim.z);
+    const gy = zone ? Math.max(0, T.heightAt(this.aim.x, this.aim.z, 99)) : 0;
+    const dx = this.aim.x - ox, dy = gy - oy, dz = this.aim.z - oz;
     const len = Math.hypot(dx, dy, dz);
     this.cone.visible = this.spot.visible = on > 0.01;
     this.cone.position.set(ox, oy, oz);
@@ -145,7 +149,9 @@ export class Helicopter {
     // 円柱の -Y を (dx, dy, dz) へ向ける
     this.cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(dx / len, dy / len, dz / len));
     this.coneMat.uniforms.uOpacity.value = 0.16 * on;
-    this.spot.position.set(this.aim.x, 0.06, this.aim.z);
+    this.spot.position.set(this.aim.x, gy + 0.06, this.aim.z);
+    if (zone) { const e = 2, gx = (T.hillY(this.aim.x + e, this.aim.z) - T.hillY(this.aim.x - e, this.aim.z)) / (2 * e), gz = (T.hillY(this.aim.x, this.aim.z + e) - T.hillY(this.aim.x, this.aim.z - e)) / (2 * e); this.spot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-gx, 1, -gz).normalize()); }
+    else this.spot.quaternion.identity();
     this.spotMat.color.setRGB(0.7 * on, 0.78 * on, 1.0 * on);
   }
 

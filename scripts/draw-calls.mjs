@@ -1,14 +1,15 @@
 // 画質ごとの描画回数（ドローコール）を、毎回同じ条件で数える。
 // 乱数を固定し、ゲームの時間を同じだけ進めて止めてから（車が同じ場所に並ぶ）、決まった場所・向きで数える。
-// 使い方: npm run build && npm run draws   （BASE_URL=公開版。QUALITIES=high,standard,low）
+// 使い方: npm run build && npm run draws   （BASE_URL=公開版。QUALITIES=high,standard,low、VIEWS=avenue,quay で絞る、DIST=別のビルド）
+// 早く終わらせたいときは、PORT を変えて画質ごとに同時に走らせる（PORT=4178 QUALITIES=low … と PORT=4179 QUALITIES=high …）
 // 雨や映り込みの光の板がある版では、それぞれを隠した回数も出す（増えた分の内訳）。
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const PORT = 4178;
+const PORT = Number(process.env.PORT || 4178);
 const BASE = process.env.BASE_URL || `http://localhost:${PORT}/`;
-const server = process.env.BASE_URL ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'pipe', detached: true });
+const server = process.env.BASE_URL ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: 'pipe', detached: true });
 process.on('exit', () => { try { server && process.kill(-server.pid, 'SIGTERM'); } catch {} });
 if (server) for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
 
@@ -20,7 +21,12 @@ const VIEWS = [
   ['tokyo-street', -384, -100, [-378, 2.2, -150], [-383, 8, -60]],
   ['brick', 300, -440, [292, 2.5, -470], [300, 10, -400]],
   ['quay', -300, 620, [-330, 4, 600], [-260, 2, 650]],
-];
+  // 5 段階目（高さのある街）で足した場所
+  ['hill', 215, -317, [204, 3, -317], [240, 3, -317]],
+  ['bridge', 0, 380, [0, 3, 366], [0, 3, 420]],
+  ['deck', -200, 195, [-212, 3, 195], [-170, 2, 195], 'top'],
+  ['tunnel', 300, -384, [288, 3, -384], [330, 2, -384], 'tube'],
+].filter((v) => !process.env.VIEWS || process.env.VIEWS.split(',').includes(v[0]));
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const out = {};
 let errors = 0;
@@ -51,12 +57,15 @@ for (const q of (process.env.QUALITIES || 'high,standard,low').split(',')) {
   await page.goto(`${BASE}?test=1&hq=1&guard=0&quality=${q}`);
   await page.waitForFunction(() => window.__NE && window.__NE.ready, null, { timeout: 90000 });
   out[q] = {};
-  for (const [name, px, pz, cp, look] of VIEWS) {
-    await page.evaluate(([px, pz, cp, look]) => {
+  for (const [name, px, pz, cp, look, where] of VIEWS) {
+    await page.evaluate(([px, pz, cp, look, where]) => {
       const { game, camera } = window.__NE;
-      game.player.body.x = px; game.player.body.z = pz; game.player.body.heading = 0;
-      camera.position.set(...cp); camera.lookAt(...look); camera.fov = 65; camera.updateProjectionMatrix();
-    }, [px, pz, cp, look]);
+      const b = game.player.body, T = window.__NE.city.map.terrain;
+      // 高さのある場所では、車とカメラをその面の高さに合わせる（高さの無い版では 0 のまま）
+      const y = !T ? 0 : where === 'top' ? T.heightAt(px, pz, 99) : where === 'tube' ? 0 : T.groundY(px, pz);
+      if (window.__NE.place) window.__NE.place(px, pz, 0, y); else { b.x = px; b.z = pz; b.heading = 0; }
+      camera.position.set(cp[0], cp[1] + y, cp[2]); camera.lookAt(look[0], look[1] + y, look[2]); camera.fov = 65; camera.updateProjectionMatrix();
+    }, [px, pz, cp, look, where]);
     await page.waitForTimeout(2000);
     out[q][name] = await page.evaluate(async () => {
       const NE = window.__NE;

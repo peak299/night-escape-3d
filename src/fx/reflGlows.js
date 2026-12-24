@@ -75,17 +75,17 @@ export class ReflectionGlows {
     for (const [, p] of near.slice(0, MAX_LAMPS)) {
       const h = 7 * (p.sy ?? p.s ?? 1);
       const c = p.col || [1, 0.8, 0.5];
-      this.put(p.x, h, p.z, 1.1, 3.6, c[0] * 2.4, c[1] * 2.4, c[2] * 2.4);
+      this.put(p.x, h + (p.y > 0.5 ? p.y : 0), p.z, 1.1, 3.6, c[0] * 2.4, c[1] * 2.4, c[2] * 2.4);
     }
     this.lampCount = this.n;
   }
 
   // 1 台ぶん：前の白いライトと後ろの赤いライト
   car(b, head, tail) {
-    const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
+    const fx = Math.sin(b.heading), fz = Math.cos(b.heading), y = b.y || 0, t = Math.tan(b.pitch || 0) * 2.2;
     for (const s of [-0.65, 0.65]) {
-      this.put(b.x + fx * 2.15 + fz * s, 0.7, b.z + fz * 2.15 - fx * s, 0.55, 1.5, 2.2 * head, 2.0 * head, 1.6 * head);
-      this.put(b.x - fx * 2.2 + fz * s, 0.8, b.z - fz * 2.2 - fx * s, 0.5, 1.3, 2.0 * tail, 0.05 * tail, 0.08 * tail);
+      this.put(b.x + fx * 2.15 + fz * s, 0.7 + y + t, b.z + fz * 2.15 - fx * s, 0.55, 1.5, 2.2 * head, 2.0 * head, 1.6 * head);
+      this.put(b.x - fx * 2.2 + fz * s, 0.8 + y - t, b.z - fz * 2.2 - fx * s, 0.5, 1.3, 2.0 * tail, 0.05 * tail, 0.08 * tail);
     }
   }
 
@@ -102,7 +102,7 @@ export class ReflectionGlows {
       const b = u.body;
       this.car(b, 0.8, 0.7);
       const red = u.redOn || 0, blue = u.blueOn || 0;
-      this.put(b.x, 1.7, b.z, 2.4, 3.4, 3.4 * red + 0.02 * blue, 0.04 * red + 0.35 * blue, 0.05 * red + 3.4 * blue);
+      this.put(b.x, 1.7 + (b.y || 0), b.z, 2.4, 3.4, 3.4 * red + 0.02 * blue, 0.04 * red + 0.35 * blue, 0.05 * red + 3.4 * blue);
     }
     this.mesh.geometry.instanceCount = this.n;
     this.buf.clearUpdateRanges();

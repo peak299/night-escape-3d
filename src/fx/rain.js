@@ -27,23 +27,30 @@ export class Rain {
       uCenter: { value: new THREE.Vector3() },
       uCamVel: { value: new THREE.Vector3() },
       uBox: { value: BOX },
+      uRoof: { value: [new THREE.Vector4(), new THREE.Vector4()] }, // 屋根のある四角（トンネルの中・高架の下）。この中の雨粒は描かない
+      uRoofY: { value: new THREE.Vector2(-1e3, -1e3) },
     };
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       uniforms: this.uniforms,
       vertexShader: `
-        attribute float aEnd; uniform float uTime; uniform vec3 uCenter, uCamVel, uBox;
+        attribute float aEnd; uniform float uTime; uniform vec3 uCenter, uCamVel, uBox; uniform vec4 uRoof[2]; uniform vec2 uRoofY;
         varying float vA;
         void main() {
           float speed = 17.0 + 7.0 * fract(position.x * 91.7 + position.z * 47.3);
           vec3 fall = vec3(1.6, -speed, 0.7);
           vec3 p = position * uBox + fall * uTime;
           p.xz = mod(p.xz - uCenter.xz + uBox.xz * 0.5, uBox.xz) - uBox.xz * 0.5 + uCenter.xz;
-          p.y = mod(p.y, uBox.y);
+          p.y = mod(p.y - uCenter.y, uBox.y) + uCenter.y;
+          float dry = 0.0;
+          for (int i = 0; i < 2; i++) {
+            float top = i == 0 ? uRoofY.x : uRoofY.y;
+            dry = max(dry, step(uRoof[i].x, p.x) * step(p.x, uRoof[i].z) * step(uRoof[i].y, p.z) * step(p.z, uRoof[i].w) * step(p.y, top));
+          }
           p -= (fall - uCamVel) * 0.028 * aEnd;
           vec4 mv = viewMatrix * vec4(p, 1.0);
           float d = -mv.z;
-          vA = (1.0 - 0.85 * aEnd) * smoothstep(1.5, 6.0, d) * (1.0 - smoothstep(18.0, 36.0, d));
+          vA = (1.0 - 0.85 * aEnd) * smoothstep(1.5, 6.0, d) * (1.0 - smoothstep(18.0, 36.0, d)) * (1.0 - dry);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
@@ -61,13 +68,14 @@ export class Rain {
   }
 
   setQuality(level) { this.quality = level; }
+  setRoofs(roofs) { roofs.slice(0, 2).forEach((r, i) => { this.uniforms.uRoof.value[i].set(r.x0, r.z0, r.x1, r.z1); this.uniforms.uRoofY.value.setComponent(i, r.y); }); }
 
   // dt：雨の進む時間（スロー中は遅く、ポーズ中は 0）。realDt：カメラの速さを求める実時間
   update(dt, realDt, car, camera, on, amount) {
     this.time = (this.time + dt) % 3600;
     const u = this.uniforms;
     u.uTime.value = this.time;
-    if (Number.isFinite(car.x + car.z)) u.uCenter.value.set(car.x, 0, car.z);
+    if (Number.isFinite(car.x + car.z)) u.uCenter.value.set(car.x, (car.y || 0) - Math.min(5, Math.max(0, car.y || 0) * 2), car.z); // 高い所では、下の斜面にも降るよう箱を少し下げる
     this.v.subVectors(camera.position, this.prevCam);
     this.prevCam.copy(camera.position);
     // 場所が飛んだ（リスタートなど）ときは、速さ 0 とみなす

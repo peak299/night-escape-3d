@@ -18,10 +18,11 @@ export function penetration(x, z, y, path, overWater) {
   return map.penetration(x, z, _pen, y, path, overWater);
 }
 
-// 点 (x, z) のそばにある重なる道のうち、高さ y の車が走っているもの
-function pathNear(x, z, y) {
+// 点 (x, z) のそばにある重なる道のうち、高さ y の車（中心の z = cz）が走っているもの。
+// 車の中心がもう手すりの外に出ていたら null（落ちていく途中の車を、内側へ引き戻さない）
+function pathNear(x, z, y, cz) {
   const ps = T.pathsAt(x, z, 3);
-  if (ps) for (const p of ps) if (Math.abs(p.y(x) - y) < 1.2) return p;
+  if (ps) for (const p of ps) if (Math.abs(p.y(x) - y) < 1.2 && Math.abs(cz - p.z) < p.half + 0.3) return p;
   return null;
 }
 
@@ -98,7 +99,7 @@ export function resolveBuildings(car, out, ai = false) {
       const ox = sx * car.halfW, oz = sz * car.halfL;
       const px = car.x + lx * ox + fx * oz;
       const pz = car.z + lz * ox + fz * oz;
-      const p = cy === undefined || !map.zoneAt(px, pz) ? penetration(px, pz) : penetration(px, pz, cy, pathNear(px, pz, cy), car.overWater);
+      const p = cy === undefined || !map.zoneAt(px, pz) ? penetration(px, pz) : penetration(px, pz, cy, pathNear(px, pz, cy, car.z), car.overWater);
       if (!p) continue;
       // 深すぎる押し出し（車体の幅以上）は、すり抜けて反対側に出たもの。浅い向きへ戻すため上限をつける
       const depth = Math.min(p.depth, 3);

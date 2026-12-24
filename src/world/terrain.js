@@ -8,7 +8,7 @@
 // 町のほとんどは高さ 0 の平地のまま。高さのある場所は 16m のマスで印をつけておき（zoneAt）、印のないマスでは何も計算しない。
 // 重なる道はどちらも東西にまっすぐ（z が一定）なので、壁までの距離は「道の中心からのずれ」だけで求まる。
 
-export const FEATURES = { hill: false, river: false, elevated: false, tunnel: false }; // 段階ごとに入れていく
+export const FEATURES = { hill: true, river: false, elevated: false, tunnel: false }; // 段階ごとに入れていく
 
 export const STEP_UP = 1.0; // これより高い段は「乗れる面」とみなさない（m）
 export const WATER_Y = -2.2; // 川と海の水面
@@ -156,3 +156,83 @@ export class Terrain {
   }
 }
 const _tmp = {};
+
+// ── 丘の地面のメッシュ用の升目 ──
+// 地面・歩道・路面の線・光の溜まりを、すべて同じ升目（と同じ対角線）で切って同じ高さに乗せる。
+// こうすると、重ねた板どうしの高さの関係がどこでも保たれ、めり込みやちらつきが起きない。
+// 傾きの変わる所は 2m、まっすぐな坂は 4〜9m、平らな所は 50m ほどの升目にして三角形の数を抑える。
+export class HillGrid {
+  constructor(terrain) {
+    this.T = terrain;
+    const H = HILL, U = TUNNEL;
+    const run = (out, a, b, step) => { const n = Math.max(1, Math.round((b - a) / step)); for (let i = 1; i <= n; i++) out.push(a + ((b - a) * i) / n); };
+    const xs = [H.x0]; const c = H.ew;
+    run(xs, H.west[0], H.west[0] + c, 2); run(xs, H.west[0] + c, U.in0, 4); run(xs, U.in0, H.west[1] - c, 4); run(xs, H.west[1] - c, H.west[1], 2);
+    run(xs, H.west[1], H.east[0], 53);
+    run(xs, H.east[0], H.east[0] + c, 2); run(xs, H.east[0] + c, U.in1, 4); run(xs, U.in1, H.east[1] - c, 4); run(xs, H.east[1] - c, H.east[1], 2);
+    const zs = [H.z0], n = H.nc;
+    for (const [a, b] of [H.north1, H.north2]) { run(zs, a, a + n, 2); run(zs, a + n, b - n, 4); run(zs, b - n, b, 2); if (b < H.north2[0]) zs.push(H.north2[0]); }
+    zs.push(U.z - U.half, U.z + U.half);
+    zs.push(H.south[0]); run(zs, H.south[0], H.south[0] + H.sc, 5); run(zs, H.south[0] + H.sc, H.south[1] - H.sc, 9); run(zs, H.south[1] - H.sc, H.south[1], 5);
+    this.xs = xs; this.zs = zs;
+    this.h = xs.map((x) => zs.map((z) => terrain.hillY(x, z)));
+  }
+  find(a, v) { let lo = 0, hi = a.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (a[m] <= v) lo = m; else hi = m - 1; } return lo; }
+  over(x0, z0, x1, z1) { const H = HILL; return this.T.f.hill && x1 > H.x0 && x0 < H.x1 && z1 > H.z0 && z0 < H.z1; }
+  // 升目の三角形の上の高さ（見た目用。車の計算は terrain.groundY の正確な値を使う）
+  y(x, z) {
+    const { xs, zs, h } = this;
+    if (x <= xs[0] || x >= xs[xs.length - 1] || z <= zs[0] || z >= zs[zs.length - 1]) return 0;
+    const i = this.find(xs, x), j = this.find(zs, z);
+    const u = (x - xs[i]) / (xs[i + 1] - xs[i]), v = (z - zs[j]) / (zs[j + 1] - zs[j]);
+    const a = h[i][j], b = h[i + 1][j], c = h[i][j + 1], d = h[i + 1][j + 1];
+    // 対角線は (i, j) - (i+1, j+1)
+    return u >= v ? a + (b - a) * u + (d - b) * v : a + (c - a) * v + (d - c) * u;
+  }
+  // 傾き（なめらかな法線用）
+  grad(x, z) {
+    const T = this.T, e = 0.05;
+    return [(T.hillY(x + e, z) - T.hillY(x - e, z)) / (2 * e), (T.hillY(x, z + e) - T.hillY(x, z - e)) / (2 * e)];
+  }
+  // 多角形（各点は数の配列で、先頭が x、3 番目が z）を升目と対角線で切り分け、小さな凸多角形ごとに emit を呼ぶ
+  split(poly, emit) {
+    const { xs, zs } = this;
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const p of poly) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]); }
+    const X = [-Infinity, ...xs, Infinity], Z = [-Infinity, ...zs, Infinity], E = 1e-6;
+    for (let i = 0; i + 1 < X.length; i++) {
+      if (X[i + 1] <= x0 + (x1 - x0 > E ? E : -E) || X[i] >= x1 - (x1 - x0 > E ? E : 0)) { if (!(x1 - x0 <= E && X[i] < x0 + E && X[i + 1] > x0 + E)) continue; }
+      let a = poly;
+      if (X[i] > x0) a = clip(a, 1, 0, -X[i]);
+      if (X[i + 1] < x1) a = clip(a, -1, 0, X[i + 1]);
+      if (a.length < 3) continue;
+      for (let j = 0; j + 1 < Z.length; j++) {
+        if (Z[j + 1] <= z0 + (z1 - z0 > E ? E : -E) || Z[j] >= z1 - (z1 - z0 > E ? E : 0)) { if (!(z1 - z0 <= E && Z[j] < z0 + E && Z[j + 1] > z0 + E)) continue; }
+        let b = a;
+        if (Z[j] > z0) b = clip(b, 0, 1, -Z[j]);
+        if (Z[j + 1] < z1) b = clip(b, 0, -1, Z[j + 1]);
+        if (b.length < 3) continue;
+        if (!Number.isFinite(X[i]) || !Number.isFinite(X[i + 1]) || !Number.isFinite(Z[j]) || !Number.isFinite(Z[j + 1])) { emit(b); continue; }
+        // 対角線：u - v = 0
+        const ku = 1 / (X[i + 1] - X[i]), kv = 1 / (Z[j + 1] - Z[j]), k0 = -X[i] * ku + Z[j] * kv;
+        let lo = 0, hi = 0;
+        for (const p of b) { const s = p[0] * ku - p[2] * kv + k0; lo = Math.min(lo, s); hi = Math.max(hi, s); }
+        if (hi <= 1e-5 || lo >= -1e-5) { emit(b); continue; }
+        const c = clip(b, ku, -kv, k0), d = clip(b, -ku, kv, -k0);
+        if (c.length >= 3) emit(c);
+        if (d.length >= 3) emit(d);
+      }
+    }
+  }
+}
+// 半平面 ax*x + az*z + c >= 0 で切る（ほかの成分は線形に補間）
+function clip(poly, ax, az, c) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const s = ax * p[0] + az * p[2] + c, t = ax * q[0] + az * q[2] + c;
+    if (s >= 0) out.push(p);
+    if ((s > 0 && t < 0) || (s < 0 && t > 0)) { const k = s / (s - t); out.push(p.map((v, m) => v + (q[m] - v) * k)); }
+  }
+  return out;
+}
