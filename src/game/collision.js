@@ -87,9 +87,22 @@ const SAMPLES = [
   [0, 0], // 車の中心：体当たりなどで細い物の中へ押し込まれても、必ず外へ出す
 ];
 // ai：警察・一般車。浮いていても手すりを越えられないように、路面の高さで調べる
+// 警察と一般車は 1 コマに 1 回しか動かさないので、コマ数が低いと 1 回で 2〜3m 進み、手すりやトンネルの壁を飛び越えることがある。
+// 前のコマで高架の上・坂道・トンネル・切り通しにいて、宙に浮いていないなら、車の中心を壁の内側に戻す（はね返りは下の押し戻しが計算する）
+function holdInside(car) {
+  if (car.air || car.lx === undefined || Math.abs(car.x - car.lx) > 9 || !map.zoneAt(car.lx, car.lz)) return;
+  const p = T.corridorAt(car.lx, car.lz, car.y);
+  if (!p || car.x < p.x0 || car.x > p.x1) return;
+  // 車の角が壁に 0.6m より深く入らない所まで戻す（壁の厚みの半分を越えると、押し戻しが外側へ向いてしまう）
+  const ext = Math.abs(Math.sin(car.heading)) * car.halfW + Math.abs(Math.cos(car.heading)) * car.halfL;
+  const lim = Math.min(p.half - 0.3, p.half + 0.6 - ext), o = car.z - p.z;
+  if (Math.abs(o) > lim) car.z = p.z + Math.sign(o) * lim;
+}
+
 export function resolveBuildings(car, out, ai = false) {
   out.impact = 0;
   out.hit = false;
+  if (ai) holdInside(car);
   const cy = car.y === undefined ? undefined : ai ? Math.min(car.y, car.hs) : car.y;
   for (let iter = 0; iter < 2; iter++) {
     const h = car.heading;

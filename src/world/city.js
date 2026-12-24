@@ -6,7 +6,7 @@
 // 地区ごとに、建物の高さ・外壁・窓の明かり・ネオンの量を変える（繁華街／東京地区／住宅地／倉庫街／埠頭）。
 import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
-import { mulberry32, hash2 } from '../util.js';
+import { mulberry32, hash2, clamp } from '../util.js';
 import { getMap, SIDEWALK, RING, LAND, PIERS, ALLEY_WIDTH, pointInPoly, districtAt } from './map.js';
 import { HillGrid, HILL, RIVER, ELEV, WATER_Y } from './terrain.js';
 import { RiverDrape, DeckDrape, heightHoles, addHeightGround, buildHeightView } from './heightView.js';
@@ -335,7 +335,17 @@ export class City {
 
   // ── 歩道の板と縁石 ──
   buildBlocks() {
+    // 外周の歩道のように長い帯は、チャンクの線で切って入れる（まるごと 1 つのチャンクに入れると、そのチャンクが遠い町の角では描かれない）
+    const list = [];
     for (const b of this.map.blocks) {
+      const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      if (b.poly.length !== 4 || Math.max(x1 - x0, z1 - z0) < CHUNK * 2 || Math.min(x1 - x0, z1 - z0) > 20) { list.push(b); continue; }
+      const alongX = x1 - x0 > z1 - z0, [a0, a1] = alongX ? [x0, x1] : [z0, z1];
+      const cuts = [a0]; for (let k = Math.floor(a0 / CHUNK) + 1; k * CHUNK < a1; k++) cuts.push(k * CHUNK); cuts.push(a1);
+      const at = (v, s) => clamp(v, s[0], s[1]); // 長さの向きの座標だけを、切った範囲に収める
+      for (let k = 0; k + 1 < cuts.length; k++) list.push({ ...b, poly: b.poly.map(([x, z]) => (alongX ? [at(x, [cuts[k], cuts[k + 1]]), z] : [x, at(z, [cuts[k], cuts[k + 1]])])) });
+    }
+    for (const b of list) {
       const c = centroid(b.poly);
       if (!b.open) this.B(c[0], c[1], 'sidewalk').polyTop(b.poly, 0.25, 4.8); // 開けた場所は地面（areaView）が自分で敷く
       this.B(c[0], c[1], 'curb').walls(b.poly, 0, 0.25);

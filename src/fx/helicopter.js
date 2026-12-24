@@ -140,7 +140,7 @@ export class Helicopter {
     const ox = this.x, oy = this.y - 1.6, oz = this.z;
     // 光が当たる面：上から見ていちばん上の路面（高架の上・丘の上）。坂では光の円もその傾きに合わせる
     const map = getMap(), T = map.terrain, zone = map.zoneAt(this.aim.x, this.aim.z);
-    const gy = zone ? Math.max(0, T.heightAt(this.aim.x, this.aim.z, 99)) : 0;
+    const gy = zone ? T.heightAt(this.aim.x, this.aim.z, 99) : 0; // 川の上では水面
     const dx = this.aim.x - ox, dy = gy - oy, dz = this.aim.z - oz;
     const len = Math.hypot(dx, dy, dz);
     this.cone.visible = this.spot.visible = on > 0.01;
@@ -150,7 +150,7 @@ export class Helicopter {
     this.cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(dx / len, dy / len, dz / len));
     this.coneMat.uniforms.uOpacity.value = 0.16 * on;
     this.spot.position.set(this.aim.x, gy + 0.06, this.aim.z);
-    if (zone) { const e = 2, gx = (T.hillY(this.aim.x + e, this.aim.z) - T.hillY(this.aim.x - e, this.aim.z)) / (2 * e), gz = (T.hillY(this.aim.x, this.aim.z + e) - T.hillY(this.aim.x, this.aim.z - e)) / (2 * e); this.spot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-gx, 1, -gz).normalize()); }
+    if (zone) { const [gx, gz] = T.gradAt(this.aim.x, this.aim.z, gy, 2); this.spot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-gx, 1, -gz).normalize()); }
     else this.spot.quaternion.identity();
     this.spotMat.color.setRGB(0.7 * on, 0.78 * on, 1.0 * on);
   }

@@ -154,6 +154,7 @@ const FEATURE = {
   },
   // 水たまり：暗くてつやのある円
   puddle(city, a, f) {
+    if (city.hill) { const [gx, gz] = city.hill.grad(f.x, f.z); if (Math.hypot(gx, gz) > 0.01) return; } // 坂に水はたまらない
     city.B(f.x, f.z, 'pond').polyTop(circlePoly(f.x, f.z, f.r, 12), 0.285, 720);
   },
   // ブロック塀：灰色の塀（上に薄い笠石）

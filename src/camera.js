@@ -5,6 +5,7 @@
 import { clamp, damp, dampAngle, wrapAngle } from './util.js';
 import { solidAt } from './game/collision.js';
 import { RING, getMap } from './world/map.js';
+import { ELEV } from './world/terrain.js';
 
 // ════════════════════════════════════════════════════════════════
 //  画面揺れの調整用の数値（大きいほど揺れが強い。0 にするとその揺れは無くなる）
@@ -130,8 +131,14 @@ export class ChaseCamera {
     this.x = damp(this.x, tx, kpos, dt);
     this.z = damp(this.z, tz, kpos, dt);
     // トンネルと、その前後の切り通し：カメラは遅れてついてくるので、横すべり中に壁を突き抜けることがある。壁の内側に収める
-    const tz0 = getMap().terrain.wallsAt(car.x, car.z, car.y || 0, this.x);
+    const T0 = getMap().terrain;
+    const tz0 = T0.wallsAt(car.x, car.z, car.y || 0, this.x);
     if (tz0) this.z = clamp(this.z, tz0.z - tz0.half + W.wallGap, tz0.z + tz0.half - W.wallGap);
+    // 高架の下の行き止まり（坂道の下の壁）を背にして止まったとき：壁の手前に収める
+    if (T0.inRampBody(this.x, this.z, car.y || 0)) {
+      if (car.x > ELEV.deck0 && this.x < ELEV.deck0) this.x = Math.min(car.x, ELEV.deck0 + W.wallGap);
+      else if (car.x < ELEV.deck1 && this.x > ELEV.deck1) this.x = Math.max(car.x, ELEV.deck1 - W.wallGap);
+    }
     this.y = damp(this.y, height, 4, dt); // 路面からの高さ
     // 高さ：車のいる面の高さ（少し遅れてついていく）と、坂の傾き
     const cy = car.y || 0;

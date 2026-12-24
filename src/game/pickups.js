@@ -4,6 +4,9 @@ import { LAYER_GLOW } from '../config.js';
 import { snapToLane, solidAt } from './collision.js';
 import { radialTexture } from '../vehicles/carModel.js';
 import { rand } from '../util.js';
+import { getMap } from '../world/map.js';
+
+const UP = new THREE.Vector3(0, 1, 0), _n = new THREE.Vector3();
 
 const KINDS = {
   repair: { color: new THREE.Color(0.3, 3, 0.9), label: 'REPAIR +30' },
@@ -50,6 +53,9 @@ export class Pickups {
       if (solidAt(s.x, s.z, 3, s.y)) continue;
       it.x = s.x; it.y = s.y; it.z = s.z; it.active = true;
       it.group.position.set(it.x, it.y, it.z);
+      // 坂では、光の円と輪を路面の傾きに合わせる（半分が路面にもぐらないように）
+      const map = getMap(), [gx, gz] = map.zoneAt(it.x, it.z) ? map.terrain.gradAt(it.x, it.z, it.y) : [0, 0];
+      it.group.quaternion.setFromUnitVectors(UP, _n.set(-gx, 1, -gz).normalize());
       it.group.visible = true;
       return;
     }

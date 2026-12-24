@@ -6,6 +6,7 @@ import { CarBody } from '../vehicles/carBody.js';
 import { LaneFollower } from './laneFollow.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { snapToLane, solidAt, resolveBuildings } from './collision.js';
+import { getMap } from '../world/map.js';
 import { groundCar, placeCar } from './ground.js';
 import { clamp, wrapAngle, rand, pick } from '../util.js';
 
@@ -77,6 +78,12 @@ export class TrafficManager {
       if (c.wrecked > 0) {
         c.wrecked -= dt;
       } else {
+        // 高架から押し出されて下の道に落ちた車：上の道をたどり続けて坂道の壁を押さないよう、今いる高さの道に乗り換える
+        if (!b.flat && !b.air) {
+          const m = getMap(), e = c.nav.e, A = m.nodes[e.a];
+          const t = clamp((b.x - A.x) * e.dx + (b.z - A.z) * e.dz, 0, e.len);
+          if (Math.abs(m.edgeY(e, t) - b.y) > 3) c.nav.reset(snapToLane(b.x, b.z, b.x + Math.sin(b.heading) * 20, b.z + Math.cos(b.heading) * 20, Math.random, b.y));
+        }
         // 車線の 12m 先を目標にする。曲がる交差点の手前では減速
         const tg = c.nav.target(b.x, b.z, 12);
         const desired = Math.atan2(tg.x - b.x, tg.z - b.z);

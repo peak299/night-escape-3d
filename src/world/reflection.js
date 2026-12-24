@@ -139,8 +139,8 @@ export class WetReflection {
       let fs = shader.fragmentShader;
       if (world) {
         shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vWetP;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+          .replace('#include <common>', `#include <common>\nvarying vec3 vWetP;${wetGround ? ' varying float vWetUp;' : ''}`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWetP = (modelMatrix * vec4(transformed, 1.0)).xyz;${wetGround ? ' vWetUp = normal.y;' : ''}`); // vWetUp：路面の向き（平らなら 1）
       }
       fs = fs.replace('#include <common>', `#include <common>
           uniform sampler2D tReflect; uniform vec2 uResolution; uniform float uReflStrength;
@@ -156,14 +156,14 @@ export class WetReflection {
             }
             return k;
           }` : ''}
-          ${wetGround ? 'uniform sampler2D tPuddle;' : ''}
+          ${wetGround ? 'uniform sampler2D tPuddle; varying float vWetUp;' : ''}
           ${ripple ? `uniform float uRainAmount, uRainTime;${RIPPLE_GLSL}` : ''}`);
       if (wetGround) {
         fs = fs
           // 水たまり：暗く、つるつるに、表面は平らに。水たまりの外は「濡れているが、ぼんやり映る」路面にする
           .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           float dryK = underRoof(vWetP);
-          float puddle = smoothstep(0.42, 0.6, texture2D(tPuddle, vWetXZ / ${PUDDLE_TILE.toFixed(1)}).r) * (1.0 - dryK) * smoothstep(0.55, 1.0, uSlopeDim);
+          float puddle = smoothstep(0.42, 0.6, texture2D(tPuddle, vWetXZ / ${PUDDLE_TILE.toFixed(1)}).r) * (1.0 - dryK) * smoothstep(0.9965, 0.9995, vWetUp); // 水は坂にはたまらない（傾き 3% から減り、8% で無くなる）
           roughnessFactor = mix(max(roughnessFactor, mix(0.34, 0.62, dryK)), 0.06, puddle); // 水たまりの外は少しざらつかせて、差が見えるように
           diffuseColor.rgb *= 1.0 - 0.5 * puddle;`)
           .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -181,7 +181,8 @@ export class WetReflection {
             float boost = 1.0;
             ${!world ? '' : water ? `
             // 水面：鏡の面からは少し下にある。車がずっと高い所にいるときだけ消す
-            boost *= 1.0 - smoothstep(4.0, 9.0, abs(dot(uPlane.xyz, vWetP) - uPlane.w));` : `
+            // 車が坂や橋の上り下りにいると鏡が傾き、水平な水面には正しく映らないので弱める
+            boost *= (1.0 - smoothstep(4.0, 9.0, abs(dot(uPlane.xyz, vWetP) - uPlane.w))) * mix(0.2, 1.0, smoothstep(0.7, 1.0, uSlopeDim));` : `
             // 鏡の面（車のいる面）から離れた高さの路面には、正しい映り込みが作れないので消す。坂と屋根の下では弱める
             boost *= (1.0 - smoothstep(0.45, 1.3, abs(dot(uPlane.xyz, vWetP) - uPlane.w))) * uSlopeDim * (1.0 - 0.8 * ${wetGround ? 'dryK' : 'underRoof(vWetP)'});`}
             ${wetGround ? 'spread = mix(spread, 0.0035, puddle); boost *= 1.0 + puddle * 0.9;' : ''}

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LAYER_GLOW } from '../config.js';
 import { radialTexture } from '../vehicles/carModel.js';
+import { getMap } from './map.js';
 import { makeVendingTexture, makeLatticeTexture, makeContainerTexture } from './cityTextures.js';
 
 // 頂点カラー付きにして、くっつけられる形にそろえる
@@ -434,7 +435,13 @@ export class Props {
       if (color && mesh.instanceColor) mesh.setColorAt(i, color);
       return i;
     };
-    const shadow = (x, y, z, sx, sz, r = 0) => { loc.compose(pos.set(x, y, z), q.setFromAxisAngle(up, r), scl.set(sx, 1, sz)); put('shadow', loc); };
+    const map = getMap(), nr = new THREE.Vector3(), qt = new THREE.Quaternion();
+    // 坂の上の影は、路面の傾きに合わせて倒す（小さい影は差が見えないのでそのまま）
+    const shadow = (x, y, z, sx, sz, r = 0) => {
+      q.setFromAxisAngle(up, r);
+      if (sx > 2 && map.zoneAt(x, z)) { const [gx, gz] = map.terrain.gradAt(x, z, y); if (gx || gz) q.premultiply(qt.setFromUnitVectors(up, nr.set(-gx, 1, -gz).normalize())); }
+      loc.compose(pos.set(x, y, z), q, scl.set(sx, 1, sz)); put('shadow', loc);
+    };
     for (const p of list) {
       if (p.decor && this.low) continue; // かざりは「低」で省く
       if (p.hi && !this.high) continue; // 「高」だけのかざり

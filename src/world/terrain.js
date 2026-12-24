@@ -22,6 +22,11 @@ export const HILL = {
 };
 // ── 高架：z = 192 の通りの上。両端は地面からの坂道（ramp）、その間が重なる道（deck）──
 export const ELEV = { z: 192, x0: -370, x1: 82, deck0: -299, deck1: 11, half: 6.5, outer: 8, top: 6.6, ramp: 78, curve: 14, thick: 0.9, beam: 4.7, rail: 1.0 };
+const RAMP_W = { x0: ELEV.x0, x1: ELEV.deck0, z: ELEV.z, half: ELEV.half }, RAMP_E = { x0: ELEV.deck1, x1: ELEV.x1, z: ELEV.z, half: ELEV.half };
+// 坂道の壁と、となりの建物の間に残る幅 3m ほどの行き止まり（車がはまる・警察が入れない）を埋める植え込み [x0, x1, z0, z1]
+// 南西の 1 つは、空き地の門が坂道の壁に向いていた所
+export const PLANTERS = [[-370, -299, 180.6, 184], [11, 82, 180.6, 184], [35.5, 82, 200, 203.4], [-359.2, -347.4, 200, 201.6]];
+export const PLANTER_H = 1.0;
 // ── トンネル：z = -384 の通り。x0〜in0 と in1〜x1 は切り通し（両側が壁で空が見える）、in0〜in1 が中 ──
 export const TUNNEL = { z: -384, x0: 202, x1: 566, in0: 247, in1: 521, half: 7.4, wall: 1.6, ceil: 5.6, rail: 1.05 };
 // ── 川：水のある範囲 z0〜z1、両岸の歩道 bank0〜z0 と z1〜bank1 ──
@@ -131,6 +136,21 @@ export class Terrain {
   }
   heightAt(x, z, y = 0) { return this.surfaceAt(x, z, y, _tmp).y; }
 
+  // 高さ y の面の、その場所での傾き（見た目用：影や光の円を路面に合わせる）。段差をまたぐ向きは 0
+  gradAt(x, z, y = 0, e = 1) {
+    const d = (a, b) => (Math.abs(a - b) > e ? 0 : (a - b) / (2 * e));
+    return [d(this.heightAt(x + e, z, y), this.heightAt(x - e, z, y)), d(this.heightAt(x, z + e, y), this.heightAt(x, z - e, y))];
+  }
+
+  // 高さ y の点が、高架へ上がる坂道の下（中身の詰まった部分）の中か
+  inRampBody(x, z, y) { return this.onRamp(x, z) && this.elevY(x) > y + 1.3; }
+  // 車（x, z, y）が両側を壁にはさまれた道（高架の上・坂道・切り通し・トンネル）にいれば、その範囲 { x0, x1, z, half }
+  corridorAt(x, z, y) {
+    for (const p of this.paths) if (x >= p.x0 && x <= p.x1 && Math.abs(z - p.z) <= p.half && Math.abs(p.y(x) - y) < 1.2) return p;
+    if (this.f.elevated && this.onRamp(x, z) && Math.abs(z - ELEV.z) <= ELEV.half && Math.abs(this.elevY(x) - y) < 1.2) return x < ELEV.deck0 ? RAMP_W : RAMP_E;
+    return this.inCut(x, z) && y < 2.5 ? TUNNEL : null;
+  }
+
   // 頭の上の天井の高さ（無ければ Infinity）。高架は桁（beam）の下端
   ceilingAt(x, z, y = 0) {
     const ps = this.paths.length ? this.pathsAt(x, z, 0.8) : null;
@@ -201,8 +221,10 @@ export class HillGrid {
     return [(T.hillY(x + e, z) - T.hillY(x - e, z)) / (2 * e), (T.hillY(x, z + e) - T.hillY(x, z - e)) / (2 * e)];
   }
   // 多角形（各点は数の配列で、先頭が x、3 番目が z）を升目と対角線で切り分け、小さな凸多角形ごとに emit を呼ぶ
-  split(poly, emit) {
-    const { xs, zs } = this;
+  // 切り通し（トンネルの前後で、丘をくりぬいた所）の上にかかる分は捨てる（路面の光が宙に浮いて見えるため）
+  split(poly, emit0) {
+    const { xs, zs } = this, T = this.T;
+    const emit = (q) => { let x = 0, z = 0; for (const p of q) { x += p[0]; z += p[2]; } if (!T.inCut(x / q.length, z / q.length)) emit0(q); };
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (const p of poly) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]); }
     const X = [-Infinity, ...xs, Infinity], Z = [-Infinity, ...zs, Infinity], E = 1e-6;

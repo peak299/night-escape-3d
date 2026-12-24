@@ -410,10 +410,29 @@ export function createCarModel(opt = {}) {
   }
 
   return {
-    group, chassis, wheels, tailMat, heads, lightbar, underglow, exhausts, paint,
+    group, chassis, wheels, tailMat, heads, lightbar, blob, underglow, exhausts, paint,
     dims: { len: o.len, width: o.width, roofH: o.roofH },
     rearWheels: [new THREE.Vector3(-(o.width / 2 - 0.2), 0, o.wr), new THREE.Vector3(o.width / 2 - 0.2, 0, o.wr)],
   };
+}
+
+// 車の影と車の下の光（mesh）を路面に置く。ふだんは車体と一緒に動くだけ。
+// 浮いている間は車から切り離して、真下の路面に（路面の傾きに合わせて）残す：影が離れて見えるので、跳んでいることがわかる
+const _up = new THREE.Vector3(0, 1, 0), _nr = new THREE.Vector3(), _qr = new THREE.Quaternion(), _qy = new THREE.Quaternion(), _qi = new THREE.Quaternion();
+const _flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+function layOnRoad(mesh, model, car, flatY, slopeY) {
+  if (!mesh) return;
+  if (car.air && car.airH > 0.05) {
+    _qi.copy(model.group.quaternion).invert();
+    _nr.set(-(car.gradX || 0), 1, -(car.gradZ || 0)).normalize();
+    _qr.setFromUnitVectors(_up, _nr).multiply(_qy.setFromAxisAngle(_up, car.heading)).multiply(_flat);
+    mesh.quaternion.copy(_qi).multiply(_qr);
+    mesh.position.set(0, car.hs + slopeY - car.y, 0).applyQuaternion(_qi);
+    mesh.userData.apart = true;
+    return;
+  }
+  if (mesh.userData.apart) { mesh.userData.apart = false; mesh.quaternion.copy(_flat); mesh.position.set(0, 0, 0); }
+  mesh.position.y = car.flat === false ? slopeY : flatY; // 坂では路面が曲がっているので、路面にもぐらないよう少し上げる
 }
 
 // 物理状態を見た目へ反映
@@ -422,7 +441,8 @@ export function syncCarModel(model, car, dt) {
   // 坂の傾き（平地では 0）。向き → 前後 → 左右の順に回す
   model.group.rotation.set(-(car.pitch || 0), car.heading, car.roll || 0, 'YXZ');
   model.chassis.position.y = car.sus || 0; // 着地したときの沈み込み
-  if (model.underglow) model.underglow.position.y = car.hs === undefined || car.flat !== false ? 0.04 : 0.13; // 坂では路面が曲がっているので、車の下の光が路面にもぐらないよう少し上げる
+  layOnRoad(model.blob, model, car, 0.035, 0.08);
+  layOnRoad(model.underglow, model, car, 0.04, 0.13);
   for (const w of model.wheels) {
     w.spin.rotation.x = car.wheelSpin * (model.spinScale || 1);
     if (w.front) w.pivot.rotation.y = car.wheelAngle;

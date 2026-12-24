@@ -1,6 +1,6 @@
 // パトカーがすぐ後ろ・すぐ横に来たときに、画面全体が白や赤に飛ばないかを測る。
 // 車とカメラを決まった場所に止め、パトカーの位置と点滅の色を変えながら、画面の明るさ・飛んだ画素の割合・色かぶりを数える。
-// 使い方: npm run build && npm run glare   （QUALITY=high|standard|low、PARTS=1 で光を 1 つずつ消した内訳も出す、SHOT=crowd,touch で撮影）
+// 使い方: npm run build && npm run glare   （QUALITY=high|standard|low、PARTS=1 で光を 1 つずつ消した内訳も出す、SHOT=crowd,touch で撮影、PLACE=tunnel|under でトンネルの中・高架の下を測る）
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -25,7 +25,8 @@ const SPOTS = [
   ['none', []], ['touch', [[0.3, -4.9]]], ['near-cam', [[-2.2, -8.5]]], ['at-cam', [[0.4, -10.5]]], ['behind', [[2.5, -18]]],
   ['side', [[-3.2, -1]]], ['front', [[2.5, 9]]], ['crowd', [[0.3, -4.9], [-2.6, -9], [2.6, -8]]], ['pair-cam', [[0.5, -8.8], [-3, -12]]],
 ].filter((x) => !process.env.SPOTS || process.env.SPOTS.split(',').includes(x[0]));
-const res = await page.evaluate(async ({ SPOTS, parts }) => {
+const AT = { avenue: [-2.5, -330, 0, 0], tunnel: [380, -381, Math.PI / 2, 0], under: [-165, 195, Math.PI / 2, 0] }[process.env.PLACE || 'avenue'];
+const res = await page.evaluate(async ({ SPOTS, parts, AT }) => {
   const NE = window.__NE, g = NE.game, P = g.police, B = g.player.body;
   document.getElementById('start-btn').click();
   g.update = () => {}; g.state = 'playing'; g.flash = 0; g.shake = 0;
@@ -49,11 +50,13 @@ const res = await page.evaluate(async ({ SPOTS, parts }) => {
     return { lum: +(lum / n).toFixed(1), white: pc(white), hot: pc(hot), red: pc(red), blue: pc(blue) };
   };
   const out = [];
-  B.reset(-2.5, -330, 0); B.vz = 40; B.vF = 40; g.time = 75; g.heat = 3;
-  g.player.model.group.position.set(B.x, 0, B.z); g.player.model.group.rotation.y = 0;
+  const H = AT[2], sh = Math.sin(H), ch = Math.cos(H);
+  if (H) NE.place(...AT); else B.reset(-2.5, -330, 0);
+  B.vx = 40 * sh; B.vz = 40 * ch; B.vF = 40; B.speed = 40; g.time = 75; g.heat = 3;
+  g.player.model.group.position.set(B.x, 0, B.z); g.player.model.group.rotation.y = H;
   window.__scene = (cops, blue) => {
     P.reset();
-    for (const at of cops) { const u = P.pool.find((p) => !p.active); P.activate(u, B.x + at[0], B.z + at[1], 0, g.difficulty()); u.body.vz = 41; u.lightPhase = 0; }
+    for (const at of cops) { const u = P.pool.find((p) => !p.active); P.activate(u, B.x + at[0] * ch + at[1] * sh, B.z + at[1] * ch - at[0] * sh, H, g.difficulty()); u.body.vx = 41 * sh; u.body.vz = 41 * ch; u.lightPhase = 0; }
     // カメラを落ち着かせる（パトカーが迫っているときの引いた位置）
     NE.chase.snap(B);
     const near = cops.length ? Math.min(...cops.map((c) => Math.hypot(...c))) : 99;
@@ -84,7 +87,7 @@ const res = await page.evaluate(async ({ SPOTS, parts }) => {
     }
   }
   return out;
-}, { SPOTS, parts: !!process.env.PARTS });
+}, { SPOTS, parts: !!process.env.PARTS, AT });
 console.table(res);
 for (const name of (process.env.SHOT || '').split(',').filter(Boolean)) {
   for (const blue of [false, true]) {
@@ -92,11 +95,11 @@ for (const name of (process.env.SHOT || '').split(',').filter(Boolean)) {
     await page.screenshot({ path: `screenshots/glare-${NAME}-${name}-${blue ? 'blue' : 'red'}.png` });
   }
 }
-// 合否：(1) 飛んだ画素・色に染まった画素・明るさの増え方が、画面の一定の割合を超えない。(2) 弱めすぎて赤・青の迫力が消えていない（横に並んだとき）
+// 合否：(1) 飛んだ画素・色に染まった画素・明るさの増え方が、画面の一定の割合を超えない。(2) 弱めすぎて赤・青の迫力が消えていない（横に並んだとき。もともと明るいトンネル・高架の下は、色だけで見る）
 const LIMIT = { hot: 3, tint: 26, rise: 32 };
 const base = (res.find((r) => r.spot === 'none') || { lum: 42 }).lum;
 const bad = res.filter((r) => r.hot > LIMIT.hot || r.red + r.blue > LIMIT.tint || r.lum - base > LIMIT.rise);
-const weak = res.filter((r) => r.spot === 'side' && (r.red + r.blue < 4 || r.lum - base < 3));
+const weak = res.filter((r) => r.spot === 'side' && (r.red + r.blue < 4 || (base < 60 && r.lum - base < 3)));
 console.log(errors.length ? 'ERRORS ' + errors.slice(0, 5).join('\n') : 'no errors');
 if (weak.length) console.log('NG: 赤・青の光が弱すぎる', weak.map((r) => r.color).join(', '));
 console.log(bad.length ? `NG: ${bad.map((r) => `${r.spot}/${r.color}`).join(', ')}` : 'OK: 画面が飛ぶ場面なし');

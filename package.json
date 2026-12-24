@@ -23,7 +23,8 @@
     "draws": "node scripts/draw-calls.mjs",
     "glare": "node scripts/cop-glare.mjs",
     "height": "node scripts/height-check.mjs",
-    "height-chase": "node scripts/height-chase.mjs"
+    "height-chase": "node scripts/height-chase.mjs",
+    "height-rules": "node scripts/height-rules.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

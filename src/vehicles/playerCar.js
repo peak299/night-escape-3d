@@ -462,7 +462,7 @@ export function createPlayerCar(opts) {
 
   const cE = new THREE.Color(...G.exhaust), cN = new THREE.Color(...G.exhaustNitro);
   return {
-    group, chassis, wheels, tailMat, heads, lightbar: null, underglow, exhausts, paint: metal,
+    group, chassis, wheels, tailMat, heads, lightbar: null, blob, underglow, exhausts, paint: metal,
     dims: { len: 2 * L, width: 1.95, roofH: 1.15 },
     rearWheels: [new THREE.Vector3(-CAR.track, 0, CAR.wheelZ.rear), new THREE.Vector3(CAR.track, 0, CAR.wheelZ.rear)],
     spinScale: 0.36 / ((CAR.wheelR.front + CAR.wheelR.rear) / 2),

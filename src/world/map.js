@@ -14,7 +14,7 @@
 // 座標：x = 東、z = 南（three.js のワールド座標そのまま）。単位はメートル。
 import { mulberry32, hash2 } from '../util.js';
 import { makeArea, AREA_PLANS, NEW_CELLS, OLD_CELLS, LANE_CELLS, circlePoly, orect } from './areas.js';
-import { Terrain, FEATURES, ELEV, TUNNEL, RIVER, HILL } from './terrain.js';
+import { Terrain, FEATURES, ELEV, TUNNEL, RIVER, HILL, PLANTERS, PLANTER_H } from './terrain.js';
 
 export const SIDEWALK = 3;
 export const LAND = { x0: -640, x1: 640, z0: -640, z1: 640 };
@@ -419,6 +419,7 @@ export class CityMap {
         for (const s of [-1, 1]) add(rectPoly(a, Math.min(E.z + s * E.half, E.z + s * E.outer), b, Math.max(E.z + s * E.half, E.z + s * E.outer)), 'parapet', { hi: (x) => y(x) + E.rail, low: true });
         add(rectPoly(fa, E.z - E.half, fb, E.z + E.half), 'rampfill', { hi: (x) => y(x) - 1, low: true, noRaster: true }); // 坂道の下（中身の詰まった壁）
       }
+      for (const [a, b, c, d] of PLANTERS) add(rectPoly(a, c, b, d), 'planter', { hi: PLANTER_H, low: true });
       for (const x of [-272, -240, -208, -176, -144, -112, -80, -48, -16]) for (const s of [-1, 1]) {
         const z = E.z + s * 9.7;
         this.pillars.push({ x, z });
@@ -899,6 +900,7 @@ export class CityMap {
     if (y !== undefined && this.zoneAt(x, z)) {
       const s = this.terrain.surfaceAt(x, z, y, _s, 1, 0);
       if (s.path) return s.path.half - Math.abs(z - s.path.z);
+      if (this.terrain.inRampBody(x, z, y)) return 0; // 高架の坂道の下は詰まっている（方眼には描いていないので、ここで調べる）
     }
     const i = Math.floor(x - GRID.x0), j = Math.floor(z - GRID.z0);
     if (i < 0 || j < 0 || i >= GRID.w || j >= GRID.h) return 0;

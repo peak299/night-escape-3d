@@ -196,7 +196,7 @@ function pursuitThreat(B) {
 
 reflection.setRoofs(getMap().terrain.roofs);
 rain.setRoofs(getMap().terrain.roofs);
-const wetPlane = { y: 0, gx: 0, gz: 0 }; // 映り込みの鏡の面（なめらかに車のいる面へついていく）
+const wetPlane = { y: 0, off: 0, last: 0, gx: 0, gz: 0 }; // 映り込みの鏡の面（なめらかに車のいる面へついていく）
 
 let last = performance.now();
 let elapsed = 0;
@@ -275,8 +275,11 @@ function frame(now) {
   const rainDt = paused ? 0 : rawDt * game.timeScale;
   rain.update(rainDt, realDt, B, camera, rainOn, game.gtune.rain);
   // 鏡の面を、車のいる路面に合わせる（空中では真下の路面）。傾きは急に変わらないようにならす
-  wetPlane.y = Math.abs(wetPlane.y - B.hs) > 4 ? B.hs : damp(wetPlane.y, B.hs, 20, rawDt);
-  if (Math.abs(wetPlane.y - B.hs) < 1e-3) wetPlane.y = B.hs;
+  // 高さは路面そのまま（遅れさせると、坂で映り込みがずれる）。段差を飛び降りたときだけ、差をなめらかに消す
+  const step = B.hs - wetPlane.last; wetPlane.last = B.hs;
+  if (Math.abs(step) > 0.2 + B.speed * 0.25 * rawDt) wetPlane.off = Math.abs(step) > 4 ? 0 : wetPlane.off - step;
+  wetPlane.off = Math.abs(wetPlane.off) < 1e-3 ? 0 : damp(wetPlane.off, 0, 14, rawDt);
+  wetPlane.y = B.hs + wetPlane.off;
   wetPlane.gx = damp(wetPlane.gx, B.gradX, 8, rawDt); wetPlane.gz = damp(wetPlane.gz, B.gradZ, 8, rawDt);
   if (B.flat && Math.abs(wetPlane.gx) + Math.abs(wetPlane.gz) < 1e-3) wetPlane.gx = wetPlane.gz = 0;
   reflection.setPlane(B.x, wetPlane.y, B.z, wetPlane.gx, wetPlane.gz);

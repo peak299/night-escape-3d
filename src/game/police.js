@@ -26,6 +26,7 @@ const BEACON = {
   closeFrom: 18, closeTo: 5, // カメラからの距離がこの間で、少しずつ「すぐ近く」の扱いになる（m）
   closeDim: 0.5, // すぐ近くで弱める割合
   crowd: 0.8, // すぐ近くに何台もいるとき、1 台あたりを弱める強さ
+  roofGap: 1.6, roofDim: 0.45, // トンネルの中・高架の下：天井から離す距離（m）／強さの割合（狭くて光がこもるため）
 };
 
 // ── 見える距離（m） ──
@@ -117,6 +118,7 @@ export class PoliceManager {
     u.replan = 0; u.stuck = 0; u.reverse = 0; u.fwd = 0; u.revBlock = 0; u.ram = 0; u.ramCd = rand(1, 3); u.ramKind = ''; u.avOff = 0; u.avT = 0; u.avSign = 1;
     u.farT = 0; u.behindT = 0; u.nearMissCd = 0; u.minDist = 999; u.losT = 0; u.los = false;
     u.searchT = 0; u.sx = x; u.sz = z; u.blocking = false; u.role = 'chase';
+    u.crashCd = 0; u.hitPlayer = false; u.tracking = false; // 前の出番の記録を持ちこさない
     u.lightPhase = Math.random();
     this.units.push(u);
     syncCarModel(u.model, u.body, 0.016);
@@ -146,6 +148,9 @@ export class PoliceManager {
     const b = u.body;
     if (lineClear(b.x, b.z, tx, tz, 1.4, 2, b.y, ty)) return { x: tx, z: tz, direct: true };
     const map = getMap();
+    // 高架の手すり・トンネルの壁に張り付いた車は、壁から 1m しか離れていない。上の余裕（1.4m）では「行けない」になり、
+    // 交差点の間を行き来して捕まえに来ないので、近くなら余裕を減らして調べ直す
+    if (map.zoneAt(tx, tz) && Math.hypot(tx - b.x, tz - b.z) < 60 && lineClear(b.x, b.z, tx, tz, 0.4, 1.5, b.y, ty)) return { x: tx, z: tz, direct: true };
     const fx = Math.sin(b.heading), fz = Math.cos(b.heading);
     const cands = [];
     for (const n of map.nodesNear(b.x, b.z, 2)) {
@@ -156,10 +161,23 @@ export class PoliceManager {
       cands.push({ n, cost: dn + (field ? field[n.id] : Math.hypot(tx - n.x, tz - n.z)) + (1 - facing) * 18 });
     }
     cands.sort((p, q) => p.cost - q.cost);
-    for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4, 2, b.y, c.n.y)) return { x: c.n.x, z: c.n.z, direct: false };
+    for (const c of cands) if (lineClear(b.x, b.z, c.n.x, c.n.z, 1.4, 2, b.y, c.n.y)) return { x: c.n.x, z: c.n.z, direct: false, turn: field ? this.turnAt(b, c.n, field) : 0 };
     // どの交差点も見通せない：目標が別の高さなら、いちばん安い交差点へ（真上・真下の目標へ向かって壁を押し続けない）
     if (cands.length && Math.abs(ty - (b.y || 0)) > 3) { const n = cands[0].n; return { x: n.x, z: n.z, direct: false }; }
     return { x: tx, z: tz, direct: true };
+  }
+
+  // 次の交差点 n で、目標への道のりがいちばん短い道へ進むときの曲がり角（ラジアン、0 = まっすぐ）
+  turnAt(b, n, field) {
+    const map = getMap();
+    let best = Infinity, a = 0;
+    for (const id of n.edges) {
+      const e = map.edges[id];
+      if (e.oneWay && e.a !== n.id) continue;
+      const d = e.a === n.id ? 1 : -1, c = e.len + field[d > 0 ? e.b : e.a];
+      if (c < best) { best = c; a = Math.atan2(e.dx * d, e.dz * d); }
+    }
+    return best < Infinity ? Math.abs(wrapAngle(a - Math.atan2(n.x - b.x, n.z - b.z))) : 0;
   }
 
   // 開けた場所の中（か、すぐ手前）にいるときの障害物よけ：向き desired の先 L m がふさがっていれば、空いている向きへずらす
@@ -227,10 +245,12 @@ export class PoliceManager {
     for (const D of [175, 205, 150, 230]) {
       const r = this.roadAhead(P.x, P.z, P.vx, P.vz, D, P.y);
       if (!r || r.e.oneWay || r.e.kind === 'ring') continue;
-      // 坂・橋・トンネルには置かない（高架の上の平らな所には置く）
+      // 坂・橋・トンネル（切り通しも）には置かない（高架の上の平らな所には置く）
+      const T = getMap().terrain;
+      if (r.e.lv < 0 || T.inRiver(r.x, r.z) || T.inCut(r.x, r.z)) continue;
       if (!r.e.flat) {
         const m = getMap(), g = (s) => Math.abs(m.edgeY(r.e, clamp(r.t + s, 0, r.e.len)) - r.y);
-        if (r.e.lv < 0 || m.terrain.inRiver(r.x, r.z) || Math.max(g(-8), g(8)) / 8 > BLOCK_GRADE) continue;
+        if (Math.max(g(-8), g(8)) / 8 > BLOCK_GRADE) continue;
       }
       if (r.t < 16 || r.e.len - r.t < 16) continue; // 交差点のすぐそばは避ける
       const w = r.e.width;
@@ -288,10 +308,17 @@ export class PoliceManager {
     }
   }
 
-  // 同じ高さにいる警察だけを数える（y：高さ）
+  // 警察 u が、(x, z) の高さ y の車に手が届くか：同じ高さにいて、間に手すりや壁が無い（壁を調べるのは高さのある場所だけ）
+  reaches(u, x, z, y) {
+    const b = u.body;
+    if (Math.abs((b.y || 0) - y) > 2.2) return false;
+    return !getMap().zoneAt(x, z) || Math.hypot(b.x - x, b.z - z) > 14 || lineClear(b.x, b.z, x, z, 0.2, 0.7, b.y, y);
+  }
+
+  // 手が届く警察だけを数える（y：高さ）
   countNear(x, z, r, y = 0) {
     let n = 0;
-    for (const u of this.units) if (Math.hypot(u.body.x - x, u.body.z - z) < r && Math.abs((u.body.y || 0) - y) < 2.2) n++;
+    for (const u of this.units) if (Math.hypot(u.body.x - x, u.body.z - z) < r && this.reaches(u, x, z, y)) n++;
     return n;
   }
 
@@ -443,7 +470,7 @@ export class PoliceManager {
       if (u.replan <= 0) {
         u.replan = 0.2 + Math.random() * 0.12;
         const w = this.plan(u, tx, tz, field, map.zoneAt(tx, tz) ? map.terrain.heightAt(tx, tz, ty + 1) : 0); // 目標の点の高さ（少し先の坂の上など）
-        u.wp = w; u.direct = w.direct;
+        u.wp = w; u.direct = w.direct; u.turn = w.turn || 0;
       }
       const wx = u.direct ? tx : u.wp.x, wz = u.direct ? tz : u.wp.z;
       let desired = Math.atan2(wx - b.x, wz - b.z);
@@ -457,6 +484,9 @@ export class PoliceManager {
       const dw = Math.hypot(wx - b.x, wz - b.z);
       if (Math.abs(diffA) > 0.8 && vF > 20) throttle = -0.7;
       else if (!u.direct && dw < 32 && vF > 24) throttle = -0.4;
+      // 目標が別の高さ（高架の上など）：坂道へ回る曲がり角を通り過ぎて行ったり来たりしないよう、手前でしっかり減速する
+      // 曲がっている途中も、加速すると道の幅に収まらないので速さを抑える
+      if (known && !level && ((!u.direct && u.turn > 0.6 && dw < 44 && vF > 12 + dw * 0.22) || (Math.abs(diffA) > 0.6 && vF > 9))) throttle = -0.8;
       if (vF > speedCap) throttle = Math.min(throttle, -0.5);
       // 体当たり
       u.ramCd -= dt;
@@ -524,22 +554,26 @@ export class PoliceManager {
       const u = sorted[i];
       if (!u) { l.intensity = 0; return; }
       const c = close[i];
-      l.position.set(u.body.x, (u.body.y || 0) + BEACON.y + BEACON.yNear * c, u.body.z);
+      let ly = (u.body.y || 0) + BEACON.y + BEACON.yNear * c, roof = 1;
+      // トンネルの中・高架の下：高く上げた光が天井を突き抜けたり、天井だけを真っ白に照らしたりしないよう、天井から離して弱める
+      const map = getMap();
+      if (map.zoneAt(u.body.x, u.body.z)) { const top = map.terrain.ceilingAt(u.body.x, u.body.z, u.body.y) - BEACON.roofGap; if (top < Infinity) { ly = Math.min(ly, top); roof = BEACON.roofDim; } }
+      l.position.set(u.body.x, ly, u.body.z);
       const red = u.redOn > u.blueOn;
       l.color.setRGB(red ? 1 : 0.1, red ? 0.05 : 0.25, red ? 0.05 : 1);
       // 近いほど強く：周りのビルの壁に赤・青がはっきり映る。ただしカメラのすぐ近くでは上の BEACON のとおり抑える
       const near = clamp(1 - u.camDist / 60, 0, 1);
       const dim = (1 - BEACON.closeDim * c) / (1 + BEACON.crowd * Math.max(0, crowd - c) * c);
-      l.intensity = (BEACON.power + BEACON.powerNear * near) * dim * Math.max(u.redOn, u.blueOn);
+      l.intensity = (BEACON.power + BEACON.powerNear * near) * dim * roof * Math.max(u.redOn, u.blueOn);
     });
   }
 
-  // いちばん近い警察。y を渡すと、同じ高さにいる車だけ
+  // いちばん近い警察。y を渡すと、手が届く（同じ高さで、間に壁が無い）車だけ
   nearest(px, pz, y) {
     let best = null, bd = Infinity;
     for (const u of this.units) {
-      if (y !== undefined && Math.abs((u.body.y || 0) - y) > 2.2) continue;
       const d = Math.hypot(u.body.x - px, u.body.z - pz);
+      if (y !== undefined && !this.reaches(u, px, pz, y)) continue;
       if (d < bd) { bd = d; best = u; }
     }
     return { unit: best, dist: bd };

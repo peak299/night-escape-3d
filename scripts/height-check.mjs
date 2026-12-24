@@ -201,7 +201,7 @@ console.log('8. カメラ');
 {
   const PLACES = [
     ['トンネルの中', F.tunnel, [380, -381, Math.PI / 2, 0]], ['トンネルの入口', F.tunnel, [225, -381, Math.PI / 2, 0]], ['トンネルの出口', F.tunnel, [540, -387, -Math.PI / 2, 0]],
-    ['高架の上', F.elevated, [-150, 195, Math.PI / 2, 6.6]], ['高架の坂道', F.elevated, [-345, 195, Math.PI / 2, 3]], ['高架の下', F.elevated, [-180, 195, Math.PI / 2, 0]], ['高架の下を横切る', F.elevated, [-93, 215, Math.PI, 0]],
+    ['高架の上', F.elevated, [-150, 195, Math.PI / 2, 6.6]], ['高架の坂道', F.elevated, [-345, 195, Math.PI / 2, 3]], ['高架の下', F.elevated, [-180, 195, Math.PI / 2, 0]], ['高架の下の行き止まり（西）', F.elevated, [-295, 192, Math.PI / 2, 0]], ['高架の下の行き止まり（東）', F.elevated, [6, 192, -Math.PI / 2, 0]], ['高架の下を横切る', F.elevated, [-93, 215, Math.PI, 0]],
     ['橋', F.river, [2, 402, 0, 1]], ['丘の坂', F.hill, [235, -317, Math.PI / 2, 5]], ['丘の北の坂', F.hill, [387, -500, 0, 6]],
   ];
   for (const [name, on, at] of PLACES) {
@@ -210,8 +210,9 @@ console.log('8. カメラ');
     const start = () => { placeCar(b, at[0], at[1], at[2], T.heightAt(at[0], at[1], at[3] + 0.5)); chase.snap(b); };
     start();
     let n = 0, low = 0, high = 0, wall = 0, minG = 9, minC = 9, inp = {}, o = {}, where = '';
-    for (let i = 0; i < 60 * 90; i++) {
-      if (i % 40 === 0) { inp = { throttle: r() < 0.75 ? 1 : -1, steer: r() < 0.3 ? 0 : r() < 0.5 ? -1 : 1, handbrake: r() < 0.25, nitro: r() < 0.3, steerDt: DT }; o = { nitro: inp.nitro, shake: 0, slow: r() < 0.1 ? 1 : 0, threat: r() < 0.3 ? 1 : 0, threatSide: r() < 0.5 ? -1 : 1 }; }
+    // 最初の 2 秒は止まったまま（壁を背にして止まったときに、カメラが壁の中に残らないか）
+    for (let i = -120; i < 60 * 90; i++) {
+      if (i < 0) { inp = { throttle: 0, steer: 0, steerDt: DT }; o = { nitro: false, shake: 0, slow: 0, threat: 0, threatSide: 0 }; } else if (i % 40 === 0) { inp = { throttle: r() < 0.75 ? 1 : -1, steer: r() < 0.3 ? 0 : r() < 0.5 ? -1 : 1, handbrake: r() < 0.25, nitro: r() < 0.3, steerDt: DT }; o = { nitro: inp.nitro, shake: 0, slow: r() < 0.1 ? 1 : 0, threat: r() < 0.3 ? 1 : 0, threatSide: r() < 0.5 ? -1 : 1 }; }
       if (i % 480 === 479 || b.splash) { start(); b.splash = false; continue; } // 8 秒ごとに元の場所から
       for (let k = 0; k < 2; k++) { b.step(DT, airInput(b, inp)); resolveBuildings(b, c); groundCar(b, DT); }
       chase.update(1 / 60, b, o);

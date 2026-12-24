@@ -10,7 +10,7 @@ import { loadGameTune } from './gameTune.js';
 import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { resolveBuildings, collideCars, snapToLane } from './collision.js';
 import { LaneFollower } from './laneFollow.js';
-import { groundCar, placeCar, airInput, GROUND } from './ground.js';
+import { groundCar, placeCar, airInput, GROUND, layerGap } from './ground.js';
 import { PoliceManager } from './police.js';
 import { TrafficManager } from './traffic.js';
 import { Pickups } from './pickups.js';
@@ -413,12 +413,12 @@ export class Game {
       for (let i = 0; i < 40; i++) this.fx.smoke.emit(B.x + rand(-2, 2), -2, B.z + rand(-2, 2), rand(-3, 3), rand(4, 10), rand(-3, 3), rand(0.7, 1.4), 0.8, 3, 0.6, 0.68, 0.8, 12, 0.6, 0.5);
       this.audio.crash(0.6);
       this.shake += 0.8;
-      const s = map.snapToLane(S.x, S.z, S.x + Math.sin(S.heading) * 40, S.z + Math.cos(S.heading) * 40, () => 0, S.y);
-      placeCar(B, s.x, s.z, s.heading, s.y);
-      this.respawned = true; // カメラもいっしょに飛ばす（main.js）
-      this.hitCd = 1;
+      this.backToRoad();
       return;
     }
+    // 手すりを越えて植え込みなど「物の中」に落ち、押し戻しても出られないとき：最後に走っていた道に戻す（ダメージなし）
+    S.stuck = map.zoneAt(B.x, B.z) && !B.air && map.insideObstacle(B.x, B.z, B.y) ? (S.stuck || 0) + dt : 0;
+    if (S.stuck > 1) { S.stuck = 0; this.backToRoad(); return; }
     S.t += dt;
     if (S.t < 0.25 || B.air || B.speed < 3) return;
     if (map.zoneAt(B.x, B.z) && map.terrain.inRiver(B.x, B.z)) return; // 橋の上は覚えない
@@ -426,9 +426,18 @@ export class Game {
     S.t = 0; S.x = B.x; S.z = B.z; S.y = B.y; S.heading = Math.atan2(B.vx, B.vz);
   }
 
+  // 最後に走っていた道へ戻す
+  backToRoad() {
+    const S = this.safe;
+    const s = getMap().snapToLane(S.x, S.z, S.x + Math.sin(S.heading) * 40, S.z + Math.cos(S.heading) * 40, () => 0, S.y);
+    placeCar(this.player.body, s.x, s.z, s.heading, s.y);
+    this.respawned = true; // カメラもいっしょに飛ばす（main.js）
+    this.hitCd = 1;
+  }
+
   // パトカーがクラッシュした（振り切った）
   copCrashed(u, label, pts) {
-    if (u.crashCd > this.time) return;
+    if (u.crashCd > this.time || layerGap(u.body, this.player.body) > 0) return; // 高架の上など、別の階での衝突は数えない
     u.crashCd = this.time + 3;
     this.audio.crash(0.4);
     this.hud.popup(label, 'drift');
@@ -451,7 +460,8 @@ export class Game {
     }
     const fast = B.speed > 28;
     if (!cc.on) {
-      if (gap < 0.9 && fast && !P.contact.hit) { cc.on = true; cc.t = 0; cc.min = gap; cc.dirty = false; }
+      // 高架とトンネルは外側の車線でも壁まで 0.65m しかないので、本当にぎりぎりのときだけ数える
+      if (gap < (map.zoneAt(B.x, B.z) && map.terrain.corridorAt(B.x, B.z, B.y) ? 0.45 : 0.9) && fast && !P.contact.hit) { cc.on = true; cc.t = 0; cc.min = gap; cc.dirty = false; }
       return;
     }
     cc.t += dt;
@@ -599,7 +609,7 @@ export class Game {
     const skidI = clamp((slip - 4) / 6, 0, 1);
     P.model.rearWheels.forEach((w, i) => {
       const [x, , z] = toWorld(w), y = B.y + w.z * tP + w.x * tR;
-      fx.skids.add('p' + i, x, z, fX, fZ, skidI > 0.05 && B.speed > 3 && !B.air ? skidI : 0, undefined, y);
+      fx.skids.add('p' + i, x, z, fX, fZ, skidI > 0.05 && B.speed > 3 && !B.air ? skidI : 0, undefined, B.flat ? y : y + 0.035); // 坂では、見た目の路面が最大 5cm 高いので少し上げる
       if (skidI > 0.15 && !B.air && Math.random() < skidI) {
         fx.smoke.emit(x, y + 0.3, z, rand(-1, 1) + B.vx * 0.2, rand(0.5, 1.5), rand(-1, 1) + B.vz * 0.2, rand(0.9, 1.8), 0.8, 4.2, 0.62, 0.6, 0.66, -0.4, 1.4, 0.35 * skidI);
       }
@@ -608,7 +618,7 @@ export class Game {
     for (const u of this.police.units) {
       const b = u.body;
       const si = clamp((b.slip - 5) / 6, 0, 1);
-      fx.skids.add('u' + this.police.pool.indexOf(u), b.x - Math.sin(b.heading) * 1.4, b.z - Math.cos(b.heading) * 1.4, 0, 0, si > 0.1 && b.speed > 4 && !b.air ? si : 0, 0.5, b.y - Math.tan(b.pitch) * 1.4);
+      fx.skids.add('u' + this.police.pool.indexOf(u), b.x - Math.sin(b.heading) * 1.4, b.z - Math.cos(b.heading) * 1.4, 0, 0, si > 0.1 && b.speed > 4 && !b.air ? si : 0, 0.5, b.flat ? 0 : b.y - Math.tan(b.pitch) * 1.4 + 0.035);
     }
     // 損傷の煙・炎
     if (active && P.health < 45) {

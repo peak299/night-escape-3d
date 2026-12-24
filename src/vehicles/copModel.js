@@ -203,7 +203,7 @@ export function createCopFromTemplate(T, blobMat) {
   }
   const rear = T.wheels.filter((w) => !w.front);
   return {
-    group, chassis, wheels, tailMat, heads, lightbar: { red, blue, phase: Math.random() }, underglow: null,
+    group, chassis, wheels, tailMat, heads, lightbar: { red, blue, phase: Math.random() }, blob, underglow: null,
     exhausts: [new THREE.Vector3(0.45, 0.3, B.min.z - 0.15)], paint: null,
     dims: { len, width: wid, roofH: B.max.y },
     rearWheels: rear.map((w) => new THREE.Vector3(w.pos.x, 0, w.pos.z)),

@@ -1,7 +1,7 @@
 // 高さのある街の見た目（5 段階目、2026-12-24）：川と橋・高架・トンネル。
 // 形の寸法はすべて terrain.js の数値から作る（当たり判定も同じ数値から作っているので、見た目とぶつかる場所がずれない）。
 // 材質は町のほかの物と同じもの（plain・lit・decals・mark・道路）だけを使い、描画回数を増やさない。
-import { ELEV, TUNNEL, RIVER, WATER_Y } from './terrain.js';
+import { ELEV, TUNNEL, RIVER, WATER_Y, PLANTERS, PLANTER_H } from './terrain.js';
 
 const UVS = 1280; // 地面の材質の UV（町全体で 1 枚）
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -293,6 +293,15 @@ function buildElevated(city, T) {
     const z = Z + s * (E.half + 0.75);
     city.B(x, z, 'curb').box(x + d * 0.1, 0, z, 1.2, 0.95, 1.5, [0.42, 0.29, 0.03]);
     for (const k of [0.2, 0.5]) city.B(x, z, 'glow').box(x + d * 0.72, k + 0.08, z, 0.04, 0.14, 1.3, [2.6, 1.5, 0.2]);
+  }
+  // 坂道の横のすき間を埋める植え込み（コンクリートの縁と、刈り込んだ低い木）
+  for (const [a, b, c, d] of PLANTERS) {
+    const n = Math.max(1, Math.round((b - a) / 36)), w = (b - a) / n, mz = (c + d) / 2, dp = d - c;
+    for (let i = 0; i < n; i++) {
+      const x = a + w * (i + 0.5);
+      city.B(x, mz, 'curb').box(x, 0, mz, w, 0.45, dp, CONC);
+      city.B(x, mz, 'hedge').box(x, 0.4, mz, w - 0.5, PLANTER_H - 0.4, dp - 0.5);
+    }
   }
   // 坂道の下の端の壁（桁の下の空間の行き止まり）
   for (const [x, d] of [[E.deck0, 1], [E.deck1, -1]]) {
