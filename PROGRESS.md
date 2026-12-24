@@ -830,3 +830,11 @@ z = -384 の通りが丘の下をくぐる。前後に 45m の切り通し（両
 | 画質の自動低下（`inject=nan&sanitize=0&guard=1`） | 高 → 標準 → 低 → 最小 と下げて映る |
 
 **測れないこと**：この環境には本物の GPU が無く、ソフトウェアで描いている。実際のパソコンでの滑らかさ（fps）は測れていない。
+
+### 9. 公開版の確認（2026-12-24）
+`main` に push し、GitHub Actions の成功と、公開版のファイル（`index-Be6LmLcP.js`）が手元のビルドと同じことを確かめてから、`BASE_URL=https://peak299.github.io/night-escape-3d/` で自動テストをした。
+- `verify`：エラー 0。明るさ 43〜63、黒でない画素 99.6〜100%、安全装置は画質を下げず。
+- `height-chase`（7 コース）・`height-rules`（19 項目）・`open-chase`（8 か所）・`ui-check`：合格。
+- `gfx-diag`：高・標準・低・最小とも映る。`?inject=nan` も高・標準・低で映る。`sanitize=0&guard=1` は 高 → 標準 → 低 → 最小 と下げて映る。
+- `draws`：低・標準の 10 か所とも、描画回数・三角形の数がローカルと同じ。
+- `height`・`map`・`arcade`・`handling` はブラウザを使わない計算だけのテスト、`feel`・`slowmo`・`camera`・`chase`・`glare`・「高」の `draws` はローカルのビルド（公開版と同じファイル）だけで確かめた。
