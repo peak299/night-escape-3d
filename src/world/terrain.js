@@ -8,7 +8,7 @@
 // 町のほとんどは高さ 0 の平地のまま。高さのある場所は 16m のマスで印をつけておき（zoneAt）、印のないマスでは何も計算しない。
 // 重なる道はどちらも東西にまっすぐ（z が一定）なので、壁までの距離は「道の中心からのずれ」だけで求まる。
 
-export const FEATURES = { hill: true, river: true, elevated: false, tunnel: false }; // 段階ごとに入れていく
+export const FEATURES = { hill: true, river: true, elevated: true, tunnel: false }; // 段階ごとに入れていく
 
 export const STEP_UP = 1.0; // これより高い段は「乗れる面」とみなさない（m）
 export const WATER_Y = -2.2; // 川と海の水面

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
 import { mulberry32, hash2 } from '../util.js';
 import { getMap, SIDEWALK, RING, LAND, PIERS, ALLEY_WIDTH, pointInPoly, districtAt } from './map.js';
-import { HillGrid, HILL, RIVER, WATER_Y } from './terrain.js';
+import { HillGrid, HILL, RIVER, ELEV, WATER_Y } from './terrain.js';
 import { RiverDrape, DeckDrape, heightHoles, addHeightGround, buildHeightView } from './heightView.js';
 import { makeFacadeTextures, makeSignAtlas, WIN_U, WIN_V, FACADE_STYLES } from './textures.js';
 import { makeAsphaltNormal, makeSidewalkTextures, makeAwningTexture, makeShopAtlas, makeParkingTexture, makeRoofTexture } from './detailTextures.js';
@@ -561,7 +561,9 @@ export class City {
     for (let k = 0; k < nBlade; k++) {
       if (r() > bladeChance || h < 10) continue;
       const rect = pick(this.vSigns);
-      const bh = Math.min(h - 5, (D === 'tokyo' ? 6 : 8) + r() * 6), bw = bh / 4;
+      let bh = Math.min(h - 5, (D === 'tokyo' ? 6 : 8) + r() * 6);
+      if (this.deck && Math.abs(e.b[1] - ELEV.z) < 14 && Math.abs(e.nz) > 0.9 && e.b[0] > ELEV.x0 && e.a[0] < ELEV.x1) bh = Math.min(bh, 7); // 高架に面した壁：突き出す看板が高架に届かないように
+      const bw = bh / 4;
       if (bh < 4) continue;
       const s = (e.L / nBlade) * (k + 0.2 + r() * 0.6);
       const [bx, bz] = at(s);
@@ -690,7 +692,7 @@ export class City {
       const A = nodes[e.a], Bn = nodes[e.b];
       const d = [e.dx, e.dz];
       const mx = (A.x + Bn.x) / 2, mz = (A.z + Bn.z) / 2;
-      if (e.kind === 'ring') continue;
+      if (e.kind === 'ring' || e.lv) continue; // 高架とトンネルの線・灯りは heightView.js
       const s0 = endTrim(A), s1 = e.len - endTrim(Bn);
       if (s1 - s0 < 2) continue;
       // 長い辺はチャンクをまたぐので、40m ごとに分けて入れる
@@ -728,7 +730,7 @@ export class City {
         this.B(x, z, 'manhole').face([x - 0.55, 0.018, z + 0.55], [1.1, 0, 0], [0, 0, -1.1]);
         this.manholes.push({ x, y: this.hy(x, z), z, d: districtAt(x, z) });
       }
-      this.streetFurniture(e, A, d, mx, mz);
+      if (!e.under) this.streetFurniture(e, A, d, mx, mz); // 高架の下の通りには、街灯・木・電柱を置かない（橋げたにぶつかる）
     }
     // ロータリーの路面の線：車線の間の破線、島のまわりと外側の白線（入口はあける）
     const entries = nodes.filter((n) => n.ring && n.degree >= 3).map((n) => Math.atan2(n.z - RING.z, n.x - RING.x));
@@ -748,7 +750,8 @@ export class City {
     }
     // 信号機（碁盤の目の交差点）
     for (const n of nodes) {
-      if (n.degree < 3 || n.ring) continue;
+      if (n.degree < 3 || n.ring || n.lv) continue;
+      if (this.deck && n.z === ELEV.z && n.x > ELEV.deck0 - 1 && n.x < ELEV.deck1 + 1) continue; // 高架の下：信号の腕が橋げたに当たる
       const dist = districtAt(n.x, n.z);
       if (dist === 'harbor') continue;
       let wz = 0, wx = 0, diag = false;

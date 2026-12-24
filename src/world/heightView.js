@@ -1,7 +1,7 @@
 // 高さのある街の見た目（5 段階目、2026-12-24）：川と橋・高架・トンネル。
 // 形の寸法はすべて terrain.js の数値から作る（当たり判定も同じ数値から作っているので、見た目とぶつかる場所がずれない）。
 // 材質は町のほかの物と同じもの（plain・lit・decals・mark・道路）だけを使い、描画回数を増やさない。
-import { ELEV, TUNNEL, RIVER, HILL, WATER_Y } from './terrain.js';
+import { ELEV, TUNNEL, RIVER, WATER_Y } from './terrain.js';
 
 const UVS = 1280; // 地面の材質の UV（町全体で 1 枚）
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -67,7 +67,7 @@ export class DeckDrape {
     const X = [-1e6, ...DECK_X, 1e6];
     for (let i = 0; i + 1 < X.length; i++) {
       if (X[i] >= x1 || X[i + 1] <= x0) continue;
-      const q = clip(clip(poly, 1, 0, -X[i]), -1, 0, X[i + 1]);
+      const q = clip(clip(clip(clip(poly, 1, 0, -X[i]), -1, 0, X[i + 1]), 0, 1, ELEV.half - ELEV.z), 0, -1, ELEV.half + ELEV.z); // 手すりの外へはみ出す分は捨てる
       if (q.length >= 3) emit(q);
     }
   }
@@ -249,6 +249,173 @@ function grandArch(city, T, b) {
   }
 }
 
-function buildElevated() {}
-function buildTunnel() {}
-void HILL;
+// 丘や橋に沿わせずに、書いた高さのまま敷く（drape を渡すと、その面に沿わせる）
+function flat(city, x, z, mat, drape = null) { const b = city.B(x, z, mat); b.drape = drape; b.dy = 0; return b; }
+const LINE_W = [0.2, 0.205, 0.22], LINE_Y = [0.3, 0.2, 0.04];
+// 東西の道の路面の線：中央の二重の黄線・外側の白線・車線の間の破線（x0〜x1、中心 z、端の線 edge、破線 dash）
+function roadLines(city, x0, x1, z, edge, dash, drape) {
+  for (let a = x0; a < x1; a += 40) {
+    const b = Math.min(x1, a + 40), M = flat(city, (a + b) / 2, z, 'mark', drape);
+    const bar = (p, q, off, w, col) => M.face([p, 0.02, z + off + w / 2], [q - p, 0, 0], [0, 0, -w], [0, 0, 1, 1], col);
+    for (const s of [-1, 1]) { bar(a, b, s * 0.2, 0.13, LINE_Y); bar(a, b, s * edge, 0.15, LINE_W); }
+    for (let p = a + 2; p < b - 3; p += 9) for (const s of [-1, 1]) bar(p, p + 3.5, s * dash, 0.14, LINE_W);
+    M.drape = null;
+  }
+}
+
+// ══ 高架 ══（z = 192 の通りの上。両端は坂道）
+function buildElevated(city, T) {
+  const E = ELEV, Z = E.z, deck = city.deck, y = (x) => deck.y(x);
+  const GIRDER = [0.115, 0.125, 0.145], PIER = [0.2, 0.195, 0.2];
+  roadLines(city, E.x0 - 3, E.x1 + 3, Z, E.half - 0.35, E.half / 2, deck);
+  // 手すり壁（half から 0.45m）と、外側の細い張り出し・桁の側面。長いので 60m ほどずつに分けて、近くのまとまりに入れる
+  for (let i = 0; i + 1 < DECK_X.length; ) {
+    let j = i + 1; while (j + 1 < DECK_X.length && DECK_X[j + 1] - DECK_X[i] < 64) j++;
+    const xs = DECK_X.slice(i, j + 1), mx = (xs[0] + xs[xs.length - 1]) / 2, Y = xs.map(y), ramp = mx < E.deck0 || mx > E.deck1;
+    const low = (k) => (ramp ? 0 : Y[k] - E.thick); // 坂道は地面まで壁
+    for (const s of [-1, 1]) {
+      const B = city.B(mx, Z, 'curb'), G = city.B(mx, Z, 'glow');
+      const line = (o) => xs.map((x) => [x, Z + s * o]);
+      // x が増える向きに進むと、右は +z 側
+      parapet(B, line(E.half), line(E.half + 0.45), (k) => Y[k], (k) => Y[k] + E.rail, (k) => Y[k], CONC, s);
+      const L = s > 0 ? line(E.outer) : line(E.outer).reverse(), at = (k) => (s > 0 ? k : xs.length - 1 - k);
+      ribbon(B, L, (k) => low(at(k)), (k) => Y[at(k)] + 0.02, ramp ? CONC_D : GIRDER);
+      // 桁の側面の光の線（街の側から見える）と、手すりの内側の細い反射板の線
+      const L2 = s > 0 ? line(E.outer + 0.03) : line(E.outer + 0.03).reverse();
+      ribbon(G, L2, (k) => Y[at(k)] - 0.42, (k) => Y[at(k)] - 0.16, (s > 0 ? MAG : CYAN).map((v) => v * 0.6));
+      const L3 = s > 0 ? line(E.half - 0.02).reverse() : line(E.half - 0.02);
+      ribbon(G, L3, (k) => Y[s > 0 ? xs.length - 1 - k : k] + 0.66, (k) => Y[s > 0 ? xs.length - 1 - k : k] + 0.74, WARM.map((v) => v * 0.3));
+    }
+    i = j;
+  }
+  // 坂道の先頭：黄色と黒の衝突よけ
+  for (const [x, d] of [[E.x0, -1], [E.x1, 1]]) for (const s of [-1, 1]) {
+    const z = Z + s * (E.half + 0.75);
+    city.B(x, z, 'curb').box(x + d * 0.1, 0, z, 1.2, 0.95, 1.5, [0.42, 0.29, 0.03]);
+    for (const k of [0.2, 0.5]) city.B(x, z, 'glow').box(x + d * 0.72, k + 0.08, z, 0.04, 0.14, 1.3, [2.6, 1.5, 0.2]);
+  }
+  // 坂道の下の端の壁（桁の下の空間の行き止まり）
+  for (const [x, d] of [[E.deck0, 1], [E.deck1, -1]]) {
+    const B = city.B(x, Z, 'curb'), h = y(x);
+    if (d > 0) B.face([x, 0, Z + E.outer], [0, 0, -2 * E.outer], [0, h, 0], [0, 0, 1, 1], CONC_D); else B.face([x, 0, Z - E.outer], [0, 0, 2 * E.outer], [0, h, 0], [0, 0, 1, 1], CONC_D);
+    for (let k = -2; k <= 2; k++) city.B(x, Z, 'glow').box(x + d * 0.06, 0.7, Z + k * 2.8, 0.05, 0.5, 1.4, k % 2 ? [2.4, 1.4, 0.2] : [2.4, 0.3, 0.1]);
+  }
+  // 桁の裏と、縦の桁 3 本
+  for (let a = E.deck0; a < E.deck1; a += 31) {
+    const b = Math.min(E.deck1, a + 31), m = (a + b) / 2, B = city.B(m, Z, 'curb');
+    const ya = y(a) - E.thick, yb = y(b) - E.thick;
+    B.tri([a, ya, Z - E.outer], [b, yb, Z - E.outer], [b, yb, Z + E.outer], [0, 0], [0, 0], [0, 0], GIRDER); B.tri([a, ya, Z - E.outer], [b, yb, Z + E.outer], [a, ya, Z + E.outer], [0, 0], [0, 0], [0, 0], GIRDER);
+    for (const o of [-5, 0, 5]) B.box(m, E.beam + 0.35, Z + o, b - a, Math.min(ya, yb) - E.beam - 0.35 + 0.03, 0.7, GIRDER, null, false);
+  }
+  // 柱（門の形）：歩道に立つ 2 本の柱と、道をまたぐ梁。柱にはネオンの縦の線、梁の下に白い照明
+  const xsP = [...new Set(city.map.pillars.map((p) => p.x))];
+  xsP.forEach((x, i) => {
+    const B = city.B(x, Z, 'curb'), G = city.B(x, Z, 'glow'), col = [MAG, CYAN, GOLD][i % 3].map((v) => v * 0.7);
+    B.box(x, E.beam, Z, 1.3, 5.72 - E.beam, 9.7 * 2 + 1.3, PIER);
+    for (const s of [-1, 1]) {
+      const z = Z + s * 9.7;
+      B.box(x, 0, z, 1.3, E.beam + 0.05, 1.3, PIER, null, false);
+      B.box(x, 0.2, z, 1.56, 0.5, 1.56, [0.42, 0.29, 0.03]); // 足元の黄色い当て物
+      for (const d of [-1, 1]) G.box(x + d * 0.67, 1.1, z - s * 0.4, 0.05, 3.2, 0.12, col, null, false);
+    }
+    // 下の道の照明：柱と柱の間に 2 列
+    for (const q of [x + 8, x + 24]) {
+      if (q > E.deck1 - 4) continue;
+      for (const o of [-2.5, 2.5]) { city.B(q, Z, 'glow').box(q, E.beam + 0.7, Z + o, 2.6, 0.1, 0.22, [1.7, 2.3, 2.5], null, true); const L = city.B(q, Z, 'glow'); L.face([q - 1.3, E.beam + 0.69, Z + o - 0.11], [2.6, 0, 0], [0, 0, 0.22], [0, 0, 1, 1], [1.7, 2.3, 2.5]); }
+      flat(city, q, Z, 'decals').face([q - 8, 0.035, Z + 7.6], [16, 0, 0], [0, 0, -15.2], [0, 0, 1, 1], [0.13, 0.19, 0.21]);
+    }
+  });
+  // 上の道の街灯（外側の張り出しに立てる）
+  for (let x = E.x0 + 46, k = 0; x < E.x1 - 40; x += 30, k++) { const s = k % 2 ? 1 : -1; lamp(city, x, y(x), Z + s * 7.45, 0, -s, k % 4 < 2 ? [2.6, 2.8, 3.2] : WARM, deck, { h: 6.8, arm: 2.6 }); }
+  // 遮音壁（すりガラスの板と光る縁）：ところどころ、片側だけ
+  for (const [a, b, s] of [[-262, -212, -1], [-176, -118, 1], [-84, -26, -1]]) for (let x = a; x < b; x += 6) {
+    const z = Z + s * 7.0, M = city.B(x, z, 'metal'), yy = E.top;
+    M.box(x, yy, z, 0.12, 2.9, 0.14, STEEL);
+    M.face([x + 0.06, yy + 1.0, z], [5.9, 0, 0], [0, 1.8, 0], [0, 0, 1, 1], [0.07, 0.1, 0.13]);
+    city.B(x, z, 'glow').box(x + 3, yy + 2.84, z, 6, 0.07, 0.1, (s > 0 ? MAG : CYAN).map((v) => v * 0.7));
+  }
+  // 案内の門：黒い板に矢印（文字は入れない）
+  for (const [x, d] of [[-228, 1], [-60, -1]]) {
+    const M = city.B(x, Z, 'metal'), G = city.B(x, Z, 'glow'), yy = E.top;
+    for (const s of [-1, 1]) M.box(x, yy, Z + s * 7.5, 0.3, 6.6, 0.3, STEEL);
+    M.box(x, yy + 6.2, Z, 0.35, 0.35, 15.3, STEEL);
+    for (const o of [-3.4, 3.4]) {
+      M.box(x, yy + 4.7, Z + o, 0.16, 2.2, 5.2, [0.02, 0.09, 0.06]);
+      // 矢印は、その側を走ってくる車の方を向ける（右側通行：+x へ走る車は +z 側）
+      const f = o > 0 ? -1 : 1;
+      for (const q of [-1.3, 1.3]) for (const m of [-1, 1]) G.tri([x + f * 0.1, yy + 6.4, Z + o + q], [x + f * 0.1, yy + 5.5, Z + o + q + m * 0.75], [x + f * 0.1, yy + 5.9, Z + o + q], [0, 0], [0, 0], [0, 0], [1.2, 2.6, 1.9]);
+      for (const q of [-1.3, 1.3]) G.box(x + f * 0.1, yy + 5.0, Z + o + q, 0.03, 0.9, 0.26, [1.2, 2.6, 1.9]);
+    }
+    void d;
+  }
+}
+
+// ══ トンネル ══（z = -384 の丘の下）
+function buildTunnel(city, T) {
+  const U = TUNNEL, Z = U.z, W = U.half, C = U.ceil;
+  const hill = (x, z) => city.hill.y(x, z);
+  const TILE = [0.3, 0.29, 0.27], TILE_D = [0.12, 0.12, 0.13], ROOF = [0.085, 0.085, 0.095];
+  const AMBER = [3.2, 1.75, 0.6];
+  roadLines(city, U.x0 - 3, U.x1 + 3, Z, W - 0.4, W / 2, null);
+  // ── 切り通し：両側の壁（道の床から丘の上の手すりまで）と、その外側の植え込み ──
+  for (const [a, b] of [[U.x0, U.in0], [U.in1, U.x1]]) {
+    const xs = city.hill.xs.filter((x) => x >= a - 1e-6 && x <= b + 1e-6), mx = (a + b) / 2;
+    for (const s of [-1, 1]) {
+      const B = city.B(mx, Z + s * W, 'curb'), G = city.B(mx, Z + s * W, 'glow'), H = city.B(mx, Z + s * W, 'plinth');
+      const zi = Z + s * W, zm = Z + s * (W + 0.6), zo = Z + s * (W + U.wall);
+      const line = (z) => xs.map((x) => [x, z]), top = (i) => hill(xs[i], zm) + U.rail, g = (i) => hill(xs[i], zm);
+      parapet(B, line(zi), line(zm), () => 0, top, g, CONC, s);
+      // 植え込み（手すり壁の外、歩道との間）
+      parapet(H, line(zm), line(zo), (i) => g(i) + 0.55, (i) => g(i) + 0.55, (i) => g(i) - 0.1, [0.035, 0.075, 0.045], s);
+      // 壁の光の線：入口へ向かう 2 本
+      const L = s > 0 ? line(zi - 0.03).reverse() : line(zi + 0.03);
+      ribbon(G, L, () => 0.95, () => 1.07, AMBER.map((v) => v * 0.7));
+      ribbon(G, L, () => 0.12, () => 0.18, [0.5, 0.5, 0.55]);
+    }
+    // 壁の上の足元灯
+    for (let x = a + 6; x < b - 3; x += 9) for (const s of [-1, 1]) city.B(x, Z, 'glow').box(x, hill(x, Z + s * W) + U.rail, Z + s * (W + 0.3), 0.3, 0.2, 0.3, WARM.map((v) => v * 0.8));
+  }
+  // ── 入口：上の壁と、開口部をふちどる光 ──
+  for (const [x, d] of [[U.in0, -1], [U.in1, 1]]) {
+    const xf = x + d * 0.8, B = city.B(x, Z, 'curb'), G = city.B(x, Z, 'glow'), t = hill(x, Z) + U.rail, w = W + U.wall;
+    // 上の壁（外を向いた面・裏・上面）。両わきは切り通しの壁につながる
+    B.box((xf + x + (d < 0 ? 0.3 : -0.3)) / 2, C, Z, 1.1, t - C, w * 2, CONC);
+    B.box(xf - d * 0.1, t, Z, 0.5, 0.18, w * 2 + 0.3, [0.26, 0.25, 0.24]);
+    // 縁の光（門の形）
+    const xg = xf + d * 0.04;
+    G.box(xg, C + 0.12, Z, 0.06, 0.26, W * 2 + 0.4, CYAN);
+    for (const s of [-1, 1]) G.box(xg, 0.3, Z + s * (W - 0.13), 0.06, C - 0.2, 0.22, CYAN);
+    // 上の壁の飾り：矢羽根の列（光は弱め）
+    for (let k = -4; k <= 4; k++) for (const m of [-1, 1]) G.tri([xg, C + 1.7, Z + k * 1.5], [xg, C + 0.95, Z + k * 1.5 + m * 0.55], [xg, C + 1.25, Z + k * 1.5], [0, 0], [0, 0], [0, 0], [1.6, 0.35, 1.1]);
+    // 丘の上の側（行き止まりの展望台）：赤い反射板
+    for (let k = -2; k <= 2; k++) G.box(x - d * 0.28, hill(x, Z) + 0.45, Z + k * 2.9, 0.05, 0.4, 1.3, [2.2, 0.25, 0.15]);
+  }
+  // ── 中：壁（下は暗い腰壁、上は明るいタイル）・斜めの肩・天井・照明 ──
+  const step = 18.27, n = Math.round((U.in1 - U.in0) / step);
+  for (let i = 0; i < n; i++) {
+    const a = lerp(U.in0, U.in1, i / n), b = lerp(U.in0, U.in1, (i + 1) / n), L = b - a, m = (a + b) / 2;
+    const B = city.B(m, Z, 'curb'), G = city.B(m, Z, 'glow');
+    for (const s of [-1, 1]) {
+      const zi = Z + s * W, face = (y0, y1, z0, z1, col) => (s > 0 ? B.face([b, y0, z0], [-L, 0, 0], [0, y1 - y0, z1 - z0], [0, 0, 1, 1], col) : B.face([a, y0, z0], [L, 0, 0], [0, y1 - y0, z1 - z0], [0, 0, 1, 1], col));
+      face(0, 0.85, zi, zi, TILE_D); face(0.85, 3.7, zi, zi, TILE); face(3.7, C, zi, zi - s * 1.5, ROOF);
+      // 腰壁の上の光の線・肩の照明（だいだい色）
+      const zg = zi - s * 0.03;
+      const glow = (y0, y1, x0, x1, z0, z1, col) => (s > 0 ? G.face([x1, y0, z0], [x0 - x1, 0, 0], [0, y1 - y0, z1 - z0], [0, 0, 1, 1], col) : G.face([x0, y0, z0], [x1 - x0, 0, 0], [0, y1 - y0, z1 - z0], [0, 0, 1, 1], col));
+      glow(0.85, 0.95, a, b, zg, zg, CYAN.map((v) => v * 0.55));
+      for (const t of [0.25, 0.75]) {
+        const x = lerp(a, b, t);
+        glow(4.35, 4.75, x - 1.5, x + 1.5, zi - s * (0.513 + 0.03), zi - s * (0.829 + 0.03), AMBER);
+        // 壁に落ちる光
+        const D = flat(city, x, Z, 'decals');
+        if (s > 0) D.face([x + 4.6, 0.5, zg - 0.01], [-9.2, 0, 0], [0, 4.2, 0], [0, 0, 1, 1], [0.34, 0.19, 0.075]); else D.face([x - 4.6, 0.5, zg + 0.01], [9.2, 0, 0], [0, 4.2, 0], [0, 0, 1, 1], [0.34, 0.19, 0.075]);
+      }
+      // 非常口の緑の灯り
+      if (i % 4 === 2) G.box(m, 2.5, zi - s * 0.08, 1.1, 0.45, 0.08, [0.25, 2.2, 0.9]);
+    }
+    // 天井（下向き）と、床に落ちる光
+    B.face([a, C, Z - W + 1.5], [L, 0, 0], [0, 0, 2 * W - 3], [0, 0, 1, 1], ROOF);
+    for (const t of [0.25, 0.75]) flat(city, m, Z, 'decals').face([lerp(a, b, t) - 6, 0.03, Z + 7.3], [12, 0, 0], [0, 0, -14.6], [0, 0, 1, 1], [0.2, 0.11, 0.042]);
+    // 天井のまん中の細い帯（等間隔の白い点）
+    G.face([m - 1.0, C - 0.02, Z - 0.12], [2, 0, 0], [0, 0, 0.24], [0, 0, 1, 1], [1.5, 1.6, 1.8]);
+  }
+}

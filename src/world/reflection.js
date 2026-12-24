@@ -84,6 +84,7 @@ export class WetReflection {
       uRoof: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] }, // 屋根のある四角（x0, z0, x1, z1）
       uRoofY: { value: new THREE.Vector2(-1e3, -1e3) }, // その屋根の高さ（これより下が乾いている）
     };
+    this.clip = false; this._C = new THREE.Vector4(); this._q = new THREE.Vector4();
     this.enabled = true;
     this.mode = 1;
     this.materials = [];
@@ -105,6 +106,9 @@ export class WetReflection {
     if (![x, y, z, gx, gz].every(Number.isFinite)) return;
     const l = Math.hypot(gx, 1, gz), nx = -gx / l, ny = 1 / l, nz = -gz / l, d = nx * x + ny * y + nz * z;
     this.uniforms.uPlane.value.set(nx, ny, nz, d);
+    // 車が高い所や坂にいるときは、鏡の面より下の物（高架の下の照明・低い街の看板など）を映さない。
+    // これをしないと、面の下の光が路面の「上」に裏返って現れ、太い光の帯になる。平地では今までどおり何もしない
+    this.clip = Math.abs(d) > 0.05 || Math.abs(nx) + Math.abs(nz) > 1e-4;
     this.uniforms.uSlopeDim.value = 1 - Math.min(0.6, Math.hypot(gx, gz) * 2.5);
     // 面 n・p = d についての鏡映：p' = p - 2 (n・p - d) n
     this.mirror.set(
@@ -210,6 +214,28 @@ export class WetReflection {
     material.needsUpdate = true;
   }
 
+  // 鏡像カメラの手前の面（ニアクリップ）を、鏡の面（少し下）に合わせて傾ける。シェーダーを変えずに、面より下の物が描かれなくなる
+  // （E. Lengyel "Oblique View Frustum Depth Projection and Clipping"）
+  clipBelowPlane(cam) {
+    const u = this.uniforms.uPlane.value, e = cam.projectionMatrix.elements;
+    // 世界の面 n・p - (d - 0.1) = 0 を、カメラの座標での面 C にする（面は、カメラ→世界の行列の転置で変換する）
+    const w = cam.matrixWorld.elements, k = 0.1 - u.w, C = this._C;
+    C.set(
+      w[0] * u.x + w[1] * u.y + w[2] * u.z,
+      w[4] * u.x + w[5] * u.y + w[6] * u.z,
+      w[8] * u.x + w[9] * u.y + w[10] * u.z,
+      w[12] * u.x + w[13] * u.y + w[14] * u.z + k);
+    if (!(C.w < -0.05)) return; // 鏡像カメラが面の上に出ている（ふつうは起きない）ときは何もしない
+    const inv = cam.projectionMatrixInverse.elements, q = this._q;
+    // 視野の、面から見て反対側の角（クリップ座標）をカメラの座標に戻す
+    const cx = inv[0] * C.x + inv[1] * C.y + inv[2] * C.z + inv[3] * C.w, cy = inv[4] * C.x + inv[5] * C.y + inv[6] * C.z + inv[7] * C.w;
+    q.set(Math.sign(cx) || 1, Math.sign(cy) || 1, 1, 1).applyMatrix4(cam.projectionMatrixInverse);
+    const a = 2 / C.dot(q);
+    if (!Number.isFinite(a)) return;
+    e[2] = a * C.x - e[3]; e[6] = a * C.y - e[7]; e[10] = a * C.z - e[11]; e[14] = a * C.w - e[15];
+    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  }
+
   render(scene, camera) {
     if (!this.enabled) return;
     const r = this.renderer;
@@ -219,6 +245,7 @@ export class WetReflection {
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     cam.matrixWorld.multiplyMatrices(this.mirror, camera.matrixWorld);
     cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+    if (this.clip) this.clipBelowPlane(cam);
     const bg = scene.background;
     scene.background = null;
     const prevTarget = r.getRenderTarget();
