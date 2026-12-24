@@ -188,7 +188,7 @@ export class City {
     asphalt.repeat.set(1280 / 2.7, 1280 / 2.7);
     road.map.repeat.set(32, 32); road.roughness.repeat.set(32, 32);
     this.roadMat = new THREE.MeshStandardMaterial({ map: road.map, roughnessMap: road.roughness, normalMap: asphalt, normalScale: new THREE.Vector2(0.15, 0.15), roughness: 0.85, metalness: 0.15, envMapIntensity: 1.2 });
-    if (reflection) reflection.patch(this.roadMat, 0.6);
+    if (reflection) reflection.patch(this.roadMat, 0.6, { puddles: true });
     const G = new GeoBuilder();
     const uvs = 1280;
     const groundRect = (x0, z0, x1, z1) => G.face([x0, 0, z1], [x1 - x0, 0, 0], [0, 0, z0 - z1], [(x0 + 640) / uvs, (z1 + 640) / uvs, (x1 + 640) / uvs, (z0 + 640) / uvs]);
@@ -200,7 +200,7 @@ export class City {
     const wn = makeWaterNormal();
     wn.repeat.set(120, 120);
     this.waterMat = new THREE.MeshStandardMaterial({ color: 0x060a14, roughness: 0.12, metalness: 0.6, normalMap: wn, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.4 });
-    if (reflection) reflection.patch(this.waterMat, 0.9);
+    if (reflection) reflection.patch(this.waterMat, 0.9, { water: true });
     M.pond = this.waterMat; // 池・噴水・水たまりは海と同じ水の材質
     const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), this.waterMat);
     water.position.y = -1.3;

@@ -19,7 +19,8 @@
     "slowmo": "node scripts/slowmo-check.mjs",
     "camera": "node scripts/camera-check.mjs",
     "map": "node scripts/map-check.mjs",
-    "open-chase": "node scripts/open-chase.mjs"
+    "open-chase": "node scripts/open-chase.mjs",
+    "draws": "node scripts/draw-calls.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

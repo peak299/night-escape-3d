@@ -40,7 +40,8 @@ const CSS = `
 #tune-tip { margin-bottom: 8px; font-size: 11px; opacity: .5; text-shadow: 0 0 6px #000; }
 `;
 
-const fmt = (v, step) => {
+const fmt = (v, step, percent) => {
+  if (percent) return `${Math.round(v * 100)}%`;
   const d = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
   return Number(v).toFixed(d);
 };
@@ -111,7 +112,7 @@ export class TuningPanel {
         const val = row.querySelector('.val');
         input.addEventListener('input', () => {
           this.gameTune[it.key] = Number(input.value);
-          val.textContent = fmt(input.value, it.step);
+          val.textContent = fmt(input.value, it.step, it.percent);
           saveGameTune(this.gameTune);
         });
         input.addEventListener('change', () => input.blur());
@@ -149,7 +150,7 @@ export class TuningPanel {
     }
     for (const { input, val, it } of Object.values(this.grows || {})) {
       if (it.toggle) input.checked = !!this.gameTune[it.key];
-      else { input.value = this.gameTune[it.key]; val.textContent = fmt(this.gameTune[it.key], it.step); }
+      else { input.value = this.gameTune[it.key]; val.textContent = fmt(this.gameTune[it.key], it.step, it.percent); }
     }
   }
 
@@ -168,7 +169,7 @@ export class TuningPanel {
     lines.push('― ゲームの調整 ―');
     for (const it of GAME_TUNE_UI) {
       const v = this.gameTune[it.key], d = GAME_TUNE[it.key];
-      const show = (x) => (it.toggle ? (x ? 'ON' : 'OFF') : fmt(x, it.step));
+      const show = (x) => (it.toggle ? (x ? 'ON' : 'OFF') : fmt(x, it.step, it.percent));
       lines.push(`${it.label}（${it.key}）: ${show(v)}${v !== d ? `　← 初期値 ${show(d)}` : ''}`);
     }
     const all = {};

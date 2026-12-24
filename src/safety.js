@@ -1,5 +1,5 @@
 // 描画の安全装置と調べるための仕組み
-//  1. URL のパラメータで機能を 1 つずつ切れる（例：?post=0 ?bloom=0 ?ssao=0 ?shadow=0 ?props=0 ?refl=0 ?grain=0 ?msaa=0 ?hdr=0 ?fx=0 ?heli=0）
+//  1. URL のパラメータで機能を 1 つずつ切れる（例：?post=0 ?bloom=0 ?ssao=0 ?shadow=0 ?props=0 ?refl=0 ?grain=0 ?msaa=0 ?hdr=0 ?fx=0 ?heli=0 ?rain=0）
 //  2. シェーダーのエラーを拾って、画面の右下に短く表示する（ゲームは動き続ける）
 //  3. 描画結果を数回だけ読み取り、全面ほぼ黒なら画質を 1 段ずつ下げる（高 → 標準 → 低 → 最小）
 //  4. ?diag=1 で、GPU の名前・WebGL の上限・拡張機能・黒チェックの結果を画面に出す
@@ -21,6 +21,7 @@ export function readFlags(params) {
     sanitize: !off('sanitize'), // ブルームの前に NaN / 無限大を 0 に置き換える
     guard: !off('guard'), // 黒画面の自動検出
     heli: !off('heli'), // 警察のヘリ（画質「高」だけ）
+    rain: !off('rain'), // 雨粒
     diag: params.get('diag') === '1',
     inject: params.get('inject') || '', // 検証用：'nan' で画面の隅に NaN を出す小さな板を置く（黒画面の再現）
   };

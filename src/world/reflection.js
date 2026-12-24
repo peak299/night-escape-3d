@@ -1,8 +1,63 @@
 // 濡れた路面の映り込み。
 // 発光物（ネオン・街灯・車のライト）だけを鏡像カメラで低解像度テクスチャに描き、
 // 路面シェーダーで画面座標から縦にぼかしながら読み出して加算する。
+// 画質で 3 段階（src/quality.js の reflection）：
+//   2（高）   … 解像度 半分、13 回読み。路面に水たまり、水たまりと水面に雨の波紋
+//   1（標準） … 解像度 1/4、7 回読み。水たまりはあるが波紋は無し
+//   0（低）   … 映り込みなし。鏡像カメラは回さず、路面のシェーダーにも水たまりを足さない
 import * as THREE from 'three';
 import { LAYER_GLOW } from '../config.js';
+import { mulberry32 } from '../util.js';
+
+const RT_SCALE = [0.5, 0.25, 0.5]; // mode ごとの映り込みテクスチャの大きさ（mode 0 は使わない）
+const PUDDLE_TILE = 320; // 水たまりの模様が繰り返す長さ（m）
+const PUDDLE_COVER = 0.14; // 路面のうち水たまりになる割合
+
+// 水たまりの場所を決める模様（つなぎ目なし）。値が 0.5 より大きい所が水たまりになるように、しきい値を 0.5 に合わせる
+function makePuddleTexture() {
+  const S = 512;
+  const r = mulberry32(2024);
+  const layers = [[16, 0.6], [32, 0.28], [96, 0.12]].map(([n, amp]) => ({ n, amp, v: Float32Array.from({ length: n * n }, () => r()) }));
+  const val = new Float32Array(S * S);
+  const fade = (t) => t * t * (3 - 2 * t);
+  for (const { n, amp, v } of layers) {
+    for (let y = 0; y < S; y++) {
+      const gy = (y / S) * n, y0 = Math.floor(gy), ty = fade(gy - y0), y1 = (y0 + 1) % n;
+      for (let x = 0; x < S; x++) {
+        const gx = (x / S) * n, x0 = Math.floor(gx), tx = fade(gx - x0), x1 = (x0 + 1) % n;
+        const a = v[y0 * n + x0] + (v[y0 * n + x1] - v[y0 * n + x0]) * tx;
+        const b = v[y1 * n + x0] + (v[y1 * n + x1] - v[y1 * n + x0]) * tx;
+        val[y * S + x] += (a + (b - a) * ty) * amp;
+      }
+    }
+  }
+  const th = Float32Array.from(val).sort()[Math.floor(S * S * (1 - PUDDLE_COVER))];
+  const data = new Uint8Array(S * S * 4);
+  for (let i = 0; i < S * S; i++) {
+    const v = Math.max(0, Math.min(255, Math.round(128 + (val[i] - th) * 1600)));
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v; data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, S, S);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+// 雨粒の波紋：1 マス 0.7m ごとに 1 つ、輪が広がって消える。戻り値は輪の傾き（映り込みをゆらす量）
+const RIPPLE_GLSL = `
+  vec2 rippleAt(vec2 p, float time) {
+    vec2 cell = mod(floor(p), 289.0);
+    vec2 f = fract(p) - 0.5;
+    float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    float t = fract(time * (0.9 + h * 0.5) + h * 7.0);
+    vec2 d = f - (vec2(h, fract(h * 13.7)) - 0.5) * 0.4;
+    float len = length(d);
+    float x = len - t * 0.32;
+    float ring = sin(x * 55.0) * (1.0 - smoothstep(0.0, 0.07, abs(x))) * (1.0 - t);
+    return d / max(len, 1e-3) * ring;
+  }`;
 
 export class WetReflection {
   constructor(renderer) {
@@ -18,35 +73,84 @@ export class WetReflection {
       tReflect: { value: this.rt.texture },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uReflStrength: { value: 1.0 },
+      tPuddle: { value: makePuddleTexture() },
+      uRainAmount: { value: 1.0 }, // 雨の強さ（0〜2）。波紋の濃さに使う
+      uRainTime: { value: 0 },
     };
     this.enabled = true;
+    this.mode = 1;
+    this.materials = [];
   }
 
   setSize(w, h) {
-    this.rt.setSize(Math.max(4, Math.floor(w / 2)), Math.max(4, Math.floor(h / 2)));
+    const k = RT_SCALE[this.mode];
+    this.rt.setSize(Math.max(4, Math.floor(w * k)), Math.max(4, Math.floor(h * k)));
     this.uniforms.uResolution.value.set(w, h);
   }
 
-  patch(material, strength = 1) {
-    const uniforms = this.uniforms;
+  // 画質が変わったら、映り込みを読む材質のシェーダーを作り直す（このあと setSize を呼ぶこと）
+  setMode(mode) {
+    this.enabled = mode > 0;
+    this.uniforms.uReflStrength.value = this.enabled ? 1 : 0;
+    if (mode === this.mode) return;
+    this.mode = mode;
+    for (const m of this.materials) m.needsUpdate = true;
+  }
+
+  // strength：映り込みの強さ。puddles：水たまりを作る（地面の材質）。water：水面（波紋を足す）
+  patch(material, strength = 1, { puddles = false, water = false } = {}) {
+    this.materials.push(material);
     material.onBeforeCompile = (shader) => {
-      shader.uniforms.tReflect = uniforms.tReflect;
-      shader.uniforms.uResolution = uniforms.uResolution;
-      shader.uniforms.uReflStrength = uniforms.uReflStrength;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>
-          uniform sampler2D tReflect; uniform vec2 uResolution; uniform float uReflStrength;`)
-        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      const mode = this.mode;
+      const wetGround = puddles && mode > 0;
+      const ripple = mode === 2 && (puddles || water);
+      const world = wetGround || ripple;
+      Object.assign(shader.uniforms, this.uniforms);
+      let fs = shader.fragmentShader;
+      if (world) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vWetXZ;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      }
+      fs = fs.replace('#include <common>', `#include <common>
+          uniform sampler2D tReflect; uniform vec2 uResolution; uniform float uReflStrength;
+          ${world ? 'varying vec2 vWetXZ;' : ''}
+          ${wetGround ? 'uniform sampler2D tPuddle;' : ''}
+          ${ripple ? `uniform float uRainAmount, uRainTime;${RIPPLE_GLSL}` : ''}`);
+      if (wetGround) {
+        fs = fs
+          // 水たまり：暗く、つるつるに、表面は平らに。水たまりの外は「濡れているが、ぼんやり映る」路面にする
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          float puddle = smoothstep(0.42, 0.6, texture2D(tPuddle, vWetXZ / ${PUDDLE_TILE.toFixed(1)}).r);
+          roughnessFactor = mix(max(roughnessFactor, 0.34), 0.06, puddle); // 水たまりの外は少しざらつかせて、差が見えるように
+          diffuseColor.rgb *= 1.0 - 0.5 * puddle;`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          normal = normalize(mix(normal, nonPerturbedNormal, puddle * 0.95));`);
+      }
+      // 低（mode 0）は、前からある 9 回読みのまま（強さ 0 なので何も映らない）
+      const taps = mode === 2 ? 13 : mode === 1 ? 7 : 9;
+      const half = (taps - 1) / 2;
+      fs = fs.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           {
             vec2 suv = gl_FragCoord.xy / uResolution;
             suv.y = 1.0 - suv.y;
             float wet = clamp(1.0 - roughnessFactor * 1.4, 0.0, 1.0);
             float spread = 0.008 + roughnessFactor * 0.03;
-            float jit = (fract(sin(dot(floor(gl_FragCoord.xy * 0.5), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.0015;
+            float boost = 1.0;
+            ${wetGround ? 'spread = mix(spread, 0.0035, puddle); boost = 1.0 + puddle * 0.9;' : ''}
+            ${ripple ? `
+            float near = 1.0 - smoothstep(18.0, 40.0, length(vViewPosition));
+            float amount = near * min(uRainAmount, 2.0) * ${puddles ? 'puddle' : '1.0'};
+            if (amount > 0.001) {
+              vec2 rp = rippleAt(vWetXZ * 1.4, uRainTime) + rippleAt(vWetXZ * 1.4 + vec2(0.37, 0.61), uRainTime + 0.5);
+              suv += rp * 0.008 * amount;
+              totalEmissiveRadiance += vec3(0.012, 0.014, 0.022) * max(rp.x + rp.y, 0.0) * amount;
+            }` : ''}
+            float jit = (fract(sin(dot(floor(gl_FragCoord.xy * 0.5), vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * ${mode === 1 ? '0.0' : '0.0015'};
             vec3 refl = vec3(0.0);
             float wsum = 0.0;
-            for (int i = 0; i < 9; i++) {
-              float o = (float(i) - 4.0) / 4.0;
+            for (int i = 0; i < ${taps}; i++) {
+              float o = (float(i) - ${half.toFixed(1)}) / ${half.toFixed(1)};
               float w = 1.0 - abs(o) * 0.75;
               refl += texture2D(tReflect, suv + vec2(jit, o * spread)).rgb * w;
               wsum += w;
@@ -55,10 +159,11 @@ export class WetReflection {
             // 映り込みのテクスチャに NaN・無限大・極端に明るい値が入っても、路面全体を壊さないようにする
             if (any(isnan(refl)) || any(isinf(refl))) refl = vec3(0.0);
             refl = clamp(refl, 0.0, 16.0);
-            totalEmissiveRadiance += refl * uReflStrength * ${strength.toFixed(2)} * (0.08 + wet * 0.85);
+            totalEmissiveRadiance += refl * uReflStrength * ${strength.toFixed(2)} * (0.08 + wet * 0.85) * boost;
           }`);
+      shader.fragmentShader = fs;
     };
-    material.customProgramCacheKey = () => 'wet' + strength;
+    material.customProgramCacheKey = () => `wet${this.mode}|${strength}|${puddles}|${water}`;
     material.needsUpdate = true;
   }
 

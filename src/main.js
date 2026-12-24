@@ -10,6 +10,8 @@ import { HUD } from './ui/hud.js';
 import { Input } from './input.js';
 import { ChaseCamera } from './camera.js';
 import { SpeedLines } from './fx/speedlines.js';
+import { Rain } from './fx/rain.js';
+import { ReflectionGlows } from './fx/reflGlows.js';
 import { Game } from './game/game.js';
 import { TuningPanel } from './ui/tuning.js';
 import { QUALITY, QUALITY_ORDER, loadQuality, saveQuality, nextQuality } from './quality.js';
@@ -71,6 +73,8 @@ const sky = createSky();
 scene.add(sky);
 const reflection = new WetReflection(renderer);
 const city = new City(scene, reflection);
+const rain = new Rain(scene);
+const reflGlows = new ReflectionGlows(scene); // 映り込みにだけ出る光（街灯・車のライト・パトランプ）
 
 const fx = {
   sparks: new ParticleSystem(scene, 3000, true),
@@ -123,9 +127,8 @@ function applyQuality(level, show) {
     lights.moon.shadow.mapSize.set(Q.shadowSize, Q.shadowSize);
     if (lights.moon.shadow.map) { lights.moon.shadow.map.dispose(); lights.moon.shadow.map = null; }
   }
-  const refl = Q.reflection && FLAGS.refl;
-  reflection.enabled = refl;
-  reflection.uniforms.uReflStrength.value = refl ? 1 : 0;
+  reflection.setMode(FLAGS.refl ? Q.reflection : 0); // 映り込みテクスチャの大きさは、下の resize() で合わせる
+  rain.setQuality(level);
   post.ao.enabled = Q.ao && FLAGS.ssao;
   post.bloom.enabled = Q.bloom && FLAGS.bloom;
   usePost = Q.post && FLAGS.post;
@@ -257,6 +260,16 @@ function frame(now) {
   if (game.state === 'playing' || game.state === 'wrecking' || game.state === 'countdown') hud.update(game);
   tuning.update();
 
+  // 雨と、映り込みの光
+  const rainOn = !!game.gtune.rainOn && FLAGS.rain;
+  const paused = game.state === 'paused';
+  const rainDt = paused ? 0 : rawDt * game.timeScale;
+  rain.update(rainDt, realDt, B, camera, rainOn, game.gtune.rain);
+  reflection.uniforms.uRainAmount.value = rainOn ? game.gtune.rain : 0;
+  reflection.uniforms.uRainTime.value = (reflection.uniforms.uRainTime.value + rainDt) % 600;
+  reflGlows.mesh.visible = reflection.enabled && !reflGlows.mesh.userData.off;
+  if (reflGlows.mesh.visible) reflGlows.update(game, city.propList);
+
   reflection.render(scene, camera);
   if (usePost) post.render();
   else { renderer.setRenderTarget(null); renderer.render(scene, camera); }
@@ -334,6 +347,7 @@ window.__NE = {
   renderer,
   chase,
   camera,
+  wetParts: { rain: rain.mesh, glows: reflGlows.mesh }, // 検証用（描画回数の内訳）
   glInfo() {
     const gl = renderer.getContext();
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
