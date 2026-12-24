@@ -195,8 +195,9 @@ let last = performance.now();
 let elapsed = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const realDt = (now - last) / 1000;
-  const rawDt = Math.min(0.05, realDt);
+  const realDt = Math.max(0, (now - last) / 1000);
+  // 起動直後の 1 コマ目は now が last より前になることがある。マイナスのまま進めると、被弾の赤い点滅などが逆に増えて画面が一瞬赤くなる
+  const rawDt = Math.max(0, Math.min(0.05, realDt));
   last = now;
   elapsed += rawDt;
   autoQuality(rawDt);
@@ -249,9 +250,9 @@ function frame(now) {
   u.uVignette.value = 1 + game.slowmo.k * 0.7; // スローの間は周りを少し暗くして車を目立たせる
   u.uDamage.value = playing ? Math.max(0, 1 - game.player.health / 35) : 0;
   post.bloom.strength = 0.62 + (game.player.nitroOn ? 0.25 : 0);
-  // いちばん近いパトカーの赤・青の光を、画面の端ににじませる（45m 以内）
+  // いちばん近いパトカーの赤・青の光を、画面の端ににじませる（45m 以内。12m より近くでは、それ以上濃くしない＝画面全体を染めない）
   const s0 = sirenList[0];
-  const sk = s0 && game.state !== 'title' ? Math.pow(Math.max(0, 1 - s0.dist / 45), 1.5) * 0.42 * Math.max(s0.u.redOn, s0.u.blueOn) : 0;
+  const sk = s0 && game.state !== 'title' ? Math.pow(Math.max(0, 1 - Math.max(12, s0.dist) / 45), 1.5) * 0.42 * Math.max(s0.u.redOn, s0.u.blueOn) : 0;
   const red = s0 && s0.u.redOn > s0.u.blueOn;
   const wl = s0 ? Math.min(1, Math.max(0.15, 0.55 - s0.pan * 0.6)) : 0, wr = s0 ? Math.min(1, Math.max(0.15, 0.55 + s0.pan * 0.6)) : 0;
   u.uSirenL.value.setRGB((red ? 1 : 0.08) * sk * wl, (red ? 0.04 : 0.2) * sk * wl, (red ? 0.05 : 1) * sk * wl);

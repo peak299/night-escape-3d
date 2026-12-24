@@ -34,7 +34,7 @@ export class ReflectionGlows {
           mv.xy += position.xy * aSize;
           float f = uFogDensity * length(mv.xyz);
           // カメラのすぐ近くの板は薄くする（画面をおおって白く飛ばさないように）
-          vColor = aColor * exp(-f * f) * smoothstep(3.0, 12.0, length(mv.xyz));
+          vColor = aColor * exp(-f * f) * smoothstep(4.0, 18.0, length(mv.xyz));
           vUv = uv;
           gl_Position = projectionMatrix * mv;
         }`,

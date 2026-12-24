@@ -15,6 +15,17 @@ import { createCarModel, syncCarModel } from '../vehicles/carModel.js';
 import { lineClear, solidAt, snapToLane, resolveBuildings } from './collision.js';
 import { clamp, wrapAngle, rand } from '../util.js';
 
+// ── パトランプの実ライト（周りのビルの壁と路面に映る赤・青）の調整用の数値 ──
+// カメラのすぐ近くで強く光らせると、真下の路面と車体だけが極端に明るくなり、にじみ（ブルーム）で画面全体が赤や白に飛ぶ。
+// そこで、カメラに近いほどライトを高く上げて弱め（10m ほど離れた壁の明るさはほぼ変わらない）、近い車が何台いても合計が増えすぎないようにする。
+const BEACON = {
+  power: 60, powerNear: 70, // 強さ：遠いとき／カメラから 60m 以内で足す分
+  y: 3.0, yNear: 4.2, // 高さ（m）／カメラのすぐ近くで足す高さ
+  closeFrom: 18, closeTo: 5, // カメラからの距離がこの間で、少しずつ「すぐ近く」の扱いになる（m）
+  closeDim: 0.5, // すぐ近くで弱める割合
+  crowd: 0.8, // すぐ近くに何台もいるとき、1 台あたりを弱める強さ
+};
+
 class Unit {
   constructor(scene) {
     this.body = new CarBody({ ...POLICE_BASE });
@@ -467,15 +478,20 @@ export class PoliceManager {
     }
     sorted.sort((a, b) => a.camDist - b.camDist);
     this.byCam = sorted;
+    // すぐ近くの度合い（0〜1）と、その合計
+    const close = this.lights.map((_, i) => (sorted[i] ? clamp((BEACON.closeFrom - sorted[i].camDist) / (BEACON.closeFrom - BEACON.closeTo), 0, 1) : 0));
+    const crowd = close.reduce((a, b) => a + b, 0);
     this.lights.forEach((l, i) => {
       const u = sorted[i];
       if (!u) { l.intensity = 0; return; }
-      l.position.set(u.body.x, 3.0, u.body.z);
+      const c = close[i];
+      l.position.set(u.body.x, BEACON.y + BEACON.yNear * c, u.body.z);
       const red = u.redOn > u.blueOn;
       l.color.setRGB(red ? 1 : 0.1, red ? 0.05 : 0.25, red ? 0.05 : 1);
-      // 近いほど強く：周りのビルの壁に赤・青がはっきり映る
+      // 近いほど強く：周りのビルの壁に赤・青がはっきり映る。ただしカメラのすぐ近くでは上の BEACON のとおり抑える
       const near = clamp(1 - u.camDist / 60, 0, 1);
-      l.intensity = (60 + 70 * near) * Math.max(u.redOn, u.blueOn);
+      const dim = (1 - BEACON.closeDim * c) / (1 + BEACON.crowd * Math.max(0, crowd - c) * c);
+      l.intensity = (BEACON.power + BEACON.powerNear * near) * dim * Math.max(u.redOn, u.blueOn);
     });
   }
 
