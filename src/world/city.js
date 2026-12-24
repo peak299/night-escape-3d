@@ -21,6 +21,7 @@ import { Steam } from './steam.js';
 
 const CHUNK = 256;
 const FLOOR = 3.5;
+const pickCol = (r) => { const k = r(); const c = k < 0.6 ? [0.3, 0.17, 0.06] : k < 0.8 ? [0.06, 0.16, 0.2] : [0.2, 0.06, 0.14], m = 0.35 + r() * 0.65; return c.map((v) => v * m); }; // 地階の窓の明かり（弱め）
 // 画質ごとの描く範囲（m）。霧（約 250m でほぼ見えない）の外は描かない
 const VIEW = { high: 460, standard: 370, low: 290, min: 290 };
 const PROP_R = { high: 270, standard: 220, low: 150, min: 150 };
@@ -194,7 +195,7 @@ export class City {
     M.lit = new THREE.MeshBasicMaterial({ map: litTex, vertexColors: true, side: THREE.DoubleSide });
     M.plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.3, side: THREE.DoubleSide });
     M.parking = new THREE.MeshStandardMaterial({ map: makeParkingTexture(), roughness: 0.55, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -1 });
-    M.decals = new THREE.MeshBasicMaterial({ map: radialTexture(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    M.decals = new THREE.MeshBasicMaterial({ map: radialTexture(), vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); // 路面の線（-2）より手前に：後ろだと、光の溜まりの中で線だけが黒く残る
     M.mark = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     M.manhole = new THREE.MeshStandardMaterial({ map: makeManholeTexture(), alphaTest: 0.5, roughness: 0.35, metalness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const grass = makePlazaTexture();
@@ -231,7 +232,7 @@ export class City {
     scene.add(this.ground);
     const wn = makeWaterNormal();
     wn.repeat.set(120, 120);
-    this.waterMat = new THREE.MeshStandardMaterial({ color: 0x060a14, roughness: 0.12, metalness: 0.6, normalMap: wn, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 1.4 });
+    this.waterMat = new THREE.MeshStandardMaterial({ color: 0x060a14, roughness: 0.24, metalness: 0.6, normalMap: wn, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 1.2 });
     if (reflection) reflection.patch(this.waterMat, 0.9, { water: true });
     M.pond = this.waterMat; // 池・噴水・水たまりは海と同じ水の材質
     const water = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), this.waterMat);
@@ -363,8 +364,43 @@ export class City {
         for (let i = 0; i < lot.poly.length; i++) { const p = lot.poly[i], q = lot.poly[(i + 1) % lot.poly.length]; for (const k of [0, 0.5]) { const y = this.hy(p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k); lo = Math.min(lo, y); hi = Math.max(hi, y); } }
         this.baseY = hi - lo > 1.2 ? lo + (hi - lo) * 0.75 : hi;
         this.buildBuilding(lot);
-        if (hi - lo > 0.02) { const [cx, cz] = centroid(lot.poly); this.B(cx, cz, 'plinth').walls(lot.poly, lo - this.baseY - 0.2, 0.3); }
+        if (hi - lo > 0.02) { const [cx, cz] = centroid(lot.poly); this.B(cx, cz, 'plinth').walls(lot.poly, lo - this.baseY - 0.2, 0); this.plinthDetail(lot); }
         this.baseY = null;
+      }
+    }
+  }
+
+  // 坂の低い側の高い土台：何も無い暗い壁だと店が宙に浮いて見えるので、床の高さの張り出しと、地階のシャッター・明かりの窓を付ける
+  plinthDetail(lot) {
+    const r = mulberry32(hash2(Math.round(lot.poly[0][0]), Math.round(lot.poly[0][1]))), dark = lot.district === 'warehouse' || lot.district === 'harbor';
+    const [cx, cz] = centroid(lot.poly), B = (m) => this.B(cx, cz, m);
+    for (const e of this.streetEdges(lot.poly)) {
+      const at = (s, out) => [e.b[0] + e.tx * s + e.nx * out, e.b[1] + e.tz * s + e.nz * out];
+      const gap = (s) => { const p = at(s, 0.3); return this.baseY - this.hy(p[0], p[1]); }; // 床から地面までの深さ
+      const n = Math.max(1, Math.floor(e.L / 3.6)), w = e.L / n;
+      for (let k = 0; k < n; k++) {
+        const ga = gap(k * w), gb = gap((k + 1) * w), g = Math.min(ga, gb), deep = Math.max(ga, gb);
+        if (deep < 1.1) continue;
+        const [lx, lz] = at((k + 0.5) * w, 0.12);
+        B('plain').obox(lx, -0.34, lz, w + 0.02, 0.3, 0.3, e.tx, e.tz, [0.15, 0.14, 0.135]); // 床の高さの張り出し
+        if (g < 1.7) continue;
+        // 上から順に、高さ 2.6m までの段に分ける（深い所は 2 段）
+        for (let top = -0.55, row = 0; g + top > 1.0 && row < 2; row++) {
+          const bot = Math.max(top - 2.3, -g + 0.25), h = top - bot, bw = w - 1.0, k0 = r();
+          if (h < 0.7) break;
+          const p = at(k * w + 0.5, 0.05), q = at((k + 0.5) * w, 0.07);
+          const u = [e.tx * bw, 0, e.tz * bw];
+          if (k0 < 0.42 && !dark) { // 明かりのついた窓と桟
+            const c = pickCol(r); B('glow').face([p[0], bot, p[1]], u, [0, h, 0], [0, 0, 1, 1], c);
+            for (const s of [0, 0.33, 0.67, 1]) { const m = at(k * w + 0.5 + bw * s, 0.07); B('metal').obox(m[0], bot, m[1], 0.09, h, 0.08, e.tx, e.tz); }
+            for (const y of [bot, bot + h * 0.55, top - 0.08]) B('metal').obox(q[0], y, q[1], bw, 0.08, 0.08, e.tx, e.tz);
+          } else if (k0 < 0.85) { // シャッター
+            B('plain').face([p[0], bot, p[1]], u, [0, h, 0], [0, 0, 1, 1], [0.13, 0.135, 0.15]);
+            for (let y = bot + 0.3; y < top - 0.1; y += 0.32) B('plain').obox(q[0], y, q[1], bw, 0.05, 0.06, e.tx, e.tz, [0.07, 0.072, 0.08]);
+            if (k0 > 0.7) { const m = at((k + 0.5) * w, 0.2); B('glow').box(m[0], top + 0.02, m[1], 0.5, 0.1, 0.22, [1.9, 1.3, 0.6]); }
+          }
+          top = bot - 0.35;
+        }
       }
     }
   }
@@ -488,7 +524,7 @@ export class City {
       const led = pick(NEON);
       B('glow').walls(scalePoly(topPoly, 1.006), topH - 2.4, topH - 1.6, 0, 1, 1, 0, led);
       B('glow').walls(scalePoly(topPoly, 1.006), topH - 6.4, topH - 6.1, 0, 1, 1, 0, led);
-      if (topPoly !== poly) B('glow').walls(scalePoly(poly, 1.006), 2 * FLOOR - 0.5, 2 * FLOOR - 0.2, 0, 1, 1, 0, [1.4, 2.2, 3]);
+      if (topPoly !== poly) B('glow').walls(scalePoly(poly, 1.006), 2 * FLOOR - 0.5, 2 * FLOOR - 0.2, 0, 1, 1, 0, Math.abs(poly[0][1] - ELEV.z) < 60 && poly[0][0] > ELEV.x0 && poly[0][0] < ELEV.x1 + 20 && this.deck ? [0.35, 0.55, 0.75] : [1.4, 2.2, 3]); // 高架の坂道では目の高さに来るので弱める
     }
     // ── 屋上 ──
     const roofPt = (k = 0.6) => randomInPoly(topPoly, r, k);
@@ -555,6 +591,7 @@ export class City {
       }
     }
     // 横長の看板（2〜4 階の高さ。東京は縦に重ねる）
+    const taken = []; // 壁の看板が使っている範囲 [s0, s1, y0, y1]：突き出す看板と非常階段が、文字の上に重ならないように
     const hCount = D === 'tokyo' ? (r() < 0.6 ? 1 + Math.floor(r() * 3) : 0) : r() < 0.5 * neon + 0.1 ? 1 : 0;
     for (let k = 0; k < hCount && e.L > 8 && h > 8; k++) {
       const rect = D === 'tokyo' && r() < 0.5 ? pick(this.hSigns.slice(0, 8)) : pick(this.hSigns);
@@ -563,6 +600,7 @@ export class City {
       const sy = 4.4 + k * 3.5 + r() * 0.6;
       if (sy + sh > h - 1) break;
       const [ox, oz] = at(s0, 0.15);
+      taken.push([s0, s0 + sw, sy, sy + sh]);
       B('signs').face([ox, sy, oz], [e.tx * sw, 0, e.tz * sw], [0, sh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
       if (k === 0) { const col = hexToRgb(rect.color).map((v) => v * 0.5); const [px, pz] = at(s0 + sw / 2, 3); B('decals').face([px - 4.5, 0.27, pz + 4.5], [9, 0, 0], [0, 0, -9], [0, 0, 1, 1], col); }
     }
@@ -578,7 +616,11 @@ export class City {
       if (bh < 4) continue;
       const s = (e.L / nBlade) * (k + 0.2 + r() * 0.6);
       const [bx, bz] = at(s);
-      const by = 4.2 + r() * Math.max(0.5, h - bh - 5.5);
+      let by = 4.2 + r() * Math.max(0.5, h - bh - 5.5);
+      if (D !== 'tokyo') { // 東京は看板が重なり合うのが味なので、そのまま
+        for (const t of taken) if (s > t[0] - 0.4 && s < t[1] + 0.4 && by < t[3] + 0.3 && by + bh > t[2]) by = t[3] + 0.4;
+        if (by + bh > h - 0.5) continue;
+      }
       B('blade').face([bx + e.nx * 0.2, by, bz + e.nz * 0.2], [e.nx * bw, 0, e.nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
       // 裏面（反対側から読める向き）。表と 5cm ずらし、どちらの側から見ても文字が正しく読める
       B('blade').face([bx + e.nx * (bw + 0.2) + e.tx * 0.05, by, bz + e.nz * (bw + 0.2) + e.tz * 0.05], [-e.nx * bw, 0, -e.nz * bw], [0, bh, 0], [rect.u0, rect.v0, rect.u1, rect.v1]);
@@ -604,7 +646,9 @@ export class City {
     // 非常階段（ニューヨークのレンガのビル）
     if ((style === 3 || (style === 5 && D !== 'tokyo')) && h > 9 && e.L > 7 && r() < 0.6) {
       const fw = Math.min(6, e.L - 2.5), s0 = 1 + r() * (e.L - fw - 2);
-      const y0 = FLOOR + 0.3, y1 = h - 1.2;
+      let y0 = FLOOR + 0.3; const y1 = h - 1.2;
+      for (const t of taken) if (s0 < t[1] + 0.3 && s0 + fw > t[0] - 0.3) while (y0 < t[3] + 0.3) y0 += FLOOR; // 看板のある階より上から始める
+      if (y1 - y0 < FLOOR) return;
       const [fx, fz] = at(s0, 1.0);
       B('fire').face([fx, y0, fz], [e.tx * fw, 0, e.tz * fw], [0, y1 - y0, 0], [0, 0, fw / 5, (y1 - y0) / FLOOR]);
       for (let y = y0; y < y1 - 1; y += FLOOR) {

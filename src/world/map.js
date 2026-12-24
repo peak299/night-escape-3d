@@ -429,7 +429,7 @@ export class CityMap {
     if (F.hill && F.tunnel) {
       const U = TUNNEL, top = (x, z) => T.hillY(x, z) + U.rail;
       for (const [a, b] of [[U.x0, U.in0 + 1.4], [U.in1 - 1.4, U.x1]]) for (const s of [-1, 1]) {
-        const p = U.z + s * U.half, q = U.z + s * (U.half + U.wall);
+        const p = U.z + s * U.half, q = U.z + s * (U.half + U.plant);
         add(rectPoly(a, Math.min(p, q), b, Math.max(p, q)), 'cutwall', { hi: top, low: true });
       }
       for (const [a, b] of [[U.in0 - 0.8, U.in0 + 1.4], [U.in1 - 1.4, U.in1 + 0.8]]) add(rectPoly(a, U.z - U.half, b, U.z + U.half), 'portal', { lo: U.ceil, hi: (x, z) => T.hillY(Math.min(U.in1 - 0.1, Math.max(U.in0 + 0.1, x)), z) + U.rail, low: true, noRaster: true });

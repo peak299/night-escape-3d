@@ -243,7 +243,7 @@ function grandArch(city, T, b) {
       const lx = b.x0 + s * 5, D = city.B(b.x0, z, 'decals');
       B('glow').box(lx, y - 0.12, z, 1.4, 0.12, 0.3, WARM, null, false);
       D.drape = city.river; D.dy = 0;
-      D.face([lx - 6.5, 0.03, z + 6.5], [13, 0, 0], [0, 0, -13], [0, 0, 1, 1], WARM.map((v) => v * 0.085));
+      D.face([lx - 6.5, 0.03, z + 6.5], [13, 0, 0], [0, 0, -13], [0, 0, 1, 1], WARM.map((v) => v * 0.036)); // 10 枚が重なるので 1 枚は弱く（強いと路面が砂の色に見える）
       D.drape = null;
     }
   }
@@ -308,6 +308,16 @@ function buildElevated(city, T) {
     const B = city.B(x, Z, 'curb'), h = y(x);
     if (d > 0) B.face([x, 0, Z + E.outer], [0, 0, -2 * E.outer], [0, h, 0], [0, 0, 1, 1], CONC_D); else B.face([x, 0, Z - E.outer], [0, 0, 2 * E.outer], [0, h, 0], [0, 0, 1, 1], CONC_D);
     for (let k = -2; k <= 2; k++) city.B(x, Z, 'glow').box(x + d * 0.06, 0.7, Z + k * 2.8, 0.05, 0.5, 1.4, k % 2 ? [2.4, 1.4, 0.2] : [2.4, 0.3, 0.1]);
+    // 行き止まりの矢羽根：まん中から左右へ（横道へ曲がれ、の意味）
+    const G = city.B(x, Z, 'glow'), xa = x + d * 0.05, AMB = [1.5, 0.85, 0.12];
+    for (const s of [-1, 1]) for (let k = 0; k < 4; k++) {
+      const z = Z + s * (1.1 + k * 1.6), w = 0.42;
+      for (const m of [-1, 1]) {
+        const p = [xa, 2.6, z + s * 0.75], q = [xa, 2.6, z + s * (0.75 - w)], r = [xa, 2.6 + m * 0.75, z], t = [xa, 2.6 + m * 0.75, z - s * w];
+        const f = d * s * m > 0; // 表の向きをそろえる
+        if (f) { G.tri(p, r, q, [0, 0], [0, 0], [0, 0], AMB); G.tri(q, r, t, [0, 0], [0, 0], [0, 0], AMB); } else { G.tri(p, q, r, [0, 0], [0, 0], [0, 0], AMB); G.tri(q, t, r, [0, 0], [0, 0], [0, 0], AMB); }
+      }
+    }
   }
   // 桁の裏と、縦の桁 3 本
   for (let a = E.deck0; a < E.deck1; a += 31) {
@@ -371,11 +381,12 @@ function buildTunnel(city, T) {
     const xs = city.hill.xs.filter((x) => x >= a - 1e-6 && x <= b + 1e-6), mx = (a + b) / 2;
     for (const s of [-1, 1]) {
       const B = city.B(mx, Z + s * W, 'curb'), G = city.B(mx, Z + s * W, 'glow'), H = city.B(mx, Z + s * W, 'plinth');
-      const zi = Z + s * W, zm = Z + s * (W + 0.6), zo = Z + s * (W + U.wall);
+      const zi = Z + s * W, zm = Z + s * (W + 0.6), zo = Z + s * (W + U.plant);
       const line = (z) => xs.map((x) => [x, z]), top = (i) => hill(xs[i], zm) + U.rail, g = (i) => hill(xs[i], zm);
       parapet(B, line(zi), line(zm), () => 0, top, g, CONC, s);
       // 植え込み（手すり壁の外、歩道との間）
       parapet(H, line(zm), line(zo), (i) => g(i) + 0.55, (i) => g(i) + 0.55, (i) => g(i) - 0.1, [0.035, 0.075, 0.045], s);
+      for (const x of [a + 0.2, b - 0.2]) { const y = hill(x, zo); B.box(x, y - 0.4, (zm + zo) / 2, 0.4, 1.0, Math.abs(zo - zm), CONC); } // 植え込みの両端の縁
       // 壁の光の線：入口へ向かう 2 本
       const L = s > 0 ? line(zi - 0.03).reverse() : line(zi + 0.03);
       ribbon(G, L, () => 0.95, () => 1.07, AMBER.map((v) => v * 0.7));
@@ -390,10 +401,11 @@ function buildTunnel(city, T) {
     // 上の壁（外を向いた面・裏・上面）。両わきは切り通しの壁につながる
     B.box((xf + x + (d < 0 ? 0.3 : -0.3)) / 2, C, Z, 1.1, t - C, w * 2, CONC);
     B.box(xf - d * 0.1, t, Z, 0.5, 0.18, w * 2 + 0.3, [0.26, 0.25, 0.24]);
-    // 縁の光（門の形）
+    // 縁の光（門の形）。入る瞬間に画面いっぱいに近づくので、にじみで車が見えなくならない明るさにする
+    const RIM = CYAN.map((v) => v * 0.5);
     const xg = xf + d * 0.04;
-    G.box(xg, C + 0.12, Z, 0.06, 0.26, W * 2 + 0.4, CYAN);
-    for (const s of [-1, 1]) G.box(xg, 0.3, Z + s * (W - 0.13), 0.06, C - 0.2, 0.22, CYAN);
+    G.box(xg, C + 0.12, Z, 0.06, 0.26, W * 2 + 0.4, RIM);
+    for (const s of [-1, 1]) G.box(xg, 0.3, Z + s * (W - 0.13), 0.06, C - 0.2, 0.22, RIM);
     // 上の壁の飾り：矢羽根の列（光は弱め）
     for (let k = -4; k <= 4; k++) for (const m of [-1, 1]) G.tri([xg, C + 1.7, Z + k * 1.5], [xg, C + 0.95, Z + k * 1.5 + m * 0.55], [xg, C + 1.25, Z + k * 1.5], [0, 0], [0, 0], [0, 0], [1.6, 0.35, 1.1]);
     // 丘の上の側（行き止まりの展望台）：赤い反射板

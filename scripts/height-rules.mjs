@@ -104,7 +104,8 @@ const res = await page.evaluate(([only, SEEDS]) => {
     // 坂道の横のすき間（建物との間）に入れない
     let open = 0, n = 0;
     for (const [a, b] of [[-368, -300], [13, 80]]) for (let q = a; q <= b; q += 2) for (const zz of [182, 183, 200.8, 201.4]) { if (zz > 200 && q < 36 && (q < -358 || q > -349)) continue; n++; if (!NE.city.map.insideObstacle(q, zz, 0)) open++; }
-    ok(open === 0, '坂道と建物のすき間はふさがっている', `${n} 点のうち入れる点 ${open}`);
+    if (T.f.tunnel) for (const [a, b] of [[206, 245], [523, 562]]) for (let q = a; q <= b; q += 2) for (const d of [9.4, 10.1, 10.8]) for (const sd of [-1, 1]) { n++; if (!NE.city.map.insideObstacle(q, -384 + sd * d, T.groundY(q, -384 + sd * d))) open++; }
+    ok(open === 0, '高架の坂道・切り通しと、建物のすき間はふさがっている', `${n} 点のうち入れる点 ${open}`);
     // 手すりを越えてそこに落ちても、道に戻れる
     begin(-330, 192, Math.PI / 2, 9); clearCops(); run(1);
     B.x = B.lx = -330; B.z = B.lz = 182.6; B.y = 3; B.vx = B.vz = 0; B.air = true; B.path = null; const hp = g.player.health; run(4);

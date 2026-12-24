@@ -28,7 +28,7 @@ const RAMP_W = { x0: ELEV.x0, x1: ELEV.deck0, z: ELEV.z, half: ELEV.half }, RAMP
 export const PLANTERS = [[-370, -299, 180.6, 184], [11, 82, 180.6, 184], [35.5, 82, 200, 203.4], [-359.2, -347.4, 200, 201.6]];
 export const PLANTER_H = 1.0;
 // ── トンネル：z = -384 の通り。x0〜in0 と in1〜x1 は切り通し（両側が壁で空が見える）、in0〜in1 が中 ──
-export const TUNNEL = { z: -384, x0: 202, x1: 566, in0: 247, in1: 521, half: 7.4, wall: 1.6, ceil: 5.6, rail: 1.05 };
+export const TUNNEL = { z: -384, x0: 202, x1: 566, in0: 247, in1: 521, half: 7.4, wall: 1.6, plant: 3.9, ceil: 5.6, rail: 1.05 }; // plant：切り通しの壁の外の植え込みの外側まで（建物の際まで埋めて、車がはまる 2m のすき間を残さない）
 // ── 川：水のある範囲 z0〜z1、両岸の歩道 bank0〜z0 と z1〜bank1 ──
 export const RIVER = { z0: 395, z1: 437, bank0: 392, bank1: 440, row: 16, rail: 1.05 };
 // 橋のかかる大通り（rise = まん中の盛り上がり）。ここに無い大通りは川で行き止まり
