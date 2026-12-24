@@ -3,28 +3,30 @@
 //   ・警察が止まったまま動かなくならないか（連続で止まっていた最長の秒数・スタック検知の回数）
 //   ・車の中心が木・ベンチ・噴水などの中にめり込んでいないか（めり込み 0 が正常）
 //   ・追われている間の距離（近すぎず遠すぎず）
-// 使い方: npm run build && node scripts/open-chase.mjs   （SECS=秒数, NOAVOID=1 で障害物よけを切って比べる, AREAS=piazza,market のように絞る）
+// 使い方: npm run build && node scripts/open-chase.mjs   （SECS=秒数, NOAVOID=1 で障害物よけを切って比べる, AREAS=piazza,market のように絞る、DIST=別のビルド、BASE_URL=公開版、SEED=乱数の種。同じ種なら毎回同じ結果）
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const PORT = Number(process.env.PORT || 4177), SECS = Number(process.env.SECS || 45);
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: 'ignore', detached: true });
-for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://localhost:${PORT}/`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
+const BASE = process.env.BASE_URL || `http://localhost:${PORT}/`, SEED = Number(process.env.SEED || 1);
+const server = process.env.BASE_URL ? null : spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: 'ignore', detached: true });
+if (server) for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 200)); }
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await page.goto(`http://localhost:${PORT}/?test=1&quality=low`);
+await page.goto(`${BASE}?test=1&quality=low`);
 await page.waitForFunction(() => window.__NE && window.__NE.ready);
 await page.keyboard.press('Enter');
 await page.waitForTimeout(3500);
 const only = process.env.AREAS ? process.env.AREAS.split(',') : ['piazza', 'park-pond', 'market', 'shrine', 'vacant-sw', 'vacant-e', 'carpark', 'court-11,3'];
 const results = [];
 for (const id of only) {
-  const r = await page.evaluate(async ([id, secs, noAvoid, noBust, trace]) => {
+  const r = await page.evaluate(async ([id, secs, noAvoid, noBust, trace, seed]) => {
     const log = [];
+    let sd = 1000 + seed * 7919; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647); // 毎回同じ条件
     const NE = window.__NE, g = NE.game, map = NE.city.map;
     const a = map.areas.find((q) => q.id === id);
     if (!a) return { id, error: 'no area' };
@@ -68,11 +70,11 @@ for (const id of only) {
       frames++;
       if (noBust) g.bust = 0;
       if (trace && i % 60 === 0) log.push([Math.round(B.x), Math.round(B.z), Math.round(B.speed * 3.6), Math.round(g.bust * 100) / 100, P.units.map((u) => Math.round(Math.hypot(u.body.x - B.x, u.body.z - B.z)) + '/' + Math.round(u.body.speed * 3.6)).join(' ')].join(','));
-      { const o = map.insideObstacle(B.x, B.z); if (o) { inObsPlayer++; if (!firstIn) firstIn = { kind: o.kind || String(o), x: +B.x.toFixed(1), z: +B.z.toFixed(1), kmh: Math.round(B.speed * 3.6), t: +(i / 60).toFixed(1) }; } }
+      { const o = map.insideObstacle(B.x, B.z, B.y); if (o) { inObsPlayer++; if (!firstIn) firstIn = { kind: o.kind || String(o), x: +B.x.toFixed(1), z: +B.z.toFixed(1), kmh: Math.round(B.speed * 3.6), t: +(i / 60).toFixed(1) }; } }
       for (const u of P.units) {
         if (!u.active || u.parked) continue;
         const b = u.body;
-        if (map.insideObstacle(b.x, b.z)) inObsCop++;
+        if (map.insideObstacle(b.x, b.z, b.y)) inObsCop++; // 高さも渡す（トンネルを走る車を、頭の上の入口の壁と重ねて数えない）
         const inside = map.areaAt(b.x, b.z) >= 0;
         let st = unitStat.get(u); if (!st) unitStat.set(u, (st = { still: 0, max: 0, flag: false }));
         if (inside && Math.abs(b.vF) < 1.5 && u.reverse <= 0 && !u.blocking) { st.still += 1 / 60; st.max = Math.max(st.max, st.still); if (st.still >= 0.9 && !st.flag) { st.flag = true; areaStuck++; } } else { st.still = 0; st.flag = false; }
@@ -83,12 +85,12 @@ for (const id of only) {
     let still = 0; for (const s of unitStat.values()) still = Math.max(still, s.max);
     return { id, end: g.state === 'playing' ? 'playing' : g.endReason || g.state, sec: +(frames / 60).toFixed(1), stuckEvents: P.stuckEvents || 0, stuckInArea: areaStuck, longestStillSec: +still.toFixed(1), playerInObstacle: inObsPlayer, copInObstacle: inObsCop,
       copFramesInArea: copInside, minCopDist: nD ? +minD.toFixed(1) : null, avgCopDist: nD ? +(sumD / nD).toFixed(1) : null, units: P.units.length, firstIn, trace: trace ? log : undefined };
-  }, [id, SECS, !!process.env.NOAVOID, !!process.env.NOBUST, !!process.env.TRACE]);
+  }, [id, SECS, !!process.env.NOAVOID, !!process.env.NOBUST, !!process.env.TRACE, SEED]);
   results.push(r);
   console.log(JSON.stringify(r));
 }
 const bad = results.filter((r) => r.error || r.copInObstacle > 0 || r.longestStillSec > 4 || r.playerInObstacle > 15);
 console.log(errors.length ? 'ERRORS ' + errors.join('\n') : 'no page errors');
 console.log(bad.length ? 'NG: ' + bad.map((r) => r.id).join(', ') : 'OK: 警察は開けた場所で止まらず、車は障害物にめり込まなかった');
-await browser.close(); try { process.kill(-server.pid); } catch {}
+await browser.close(); try { server && process.kill(-server.pid); } catch {}
 process.exit(bad.length || errors.length ? 1 : 0);

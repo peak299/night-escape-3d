@@ -64,9 +64,11 @@ for (const q of (process.env.QUALITIES || 'high,standard,low').split(',')) {
       // 高さのある場所では、車とカメラをその面の高さに合わせる（高さの無い版では 0 のまま）
       const y = !T ? 0 : where === 'top' ? T.heightAt(px, pz, 99) : where === 'tube' ? 0 : T.groundY(px, pz);
       if (window.__NE.place) window.__NE.place(px, pz, 0, y); else { b.x = px; b.z = pz; b.heading = 0; }
+      // 街のまとまりの表示の切り替えは、ゲームの時間で 0.25 秒ごと。1 コマに 1 秒かかる環境では、切り替わる前（前の場所のまま）に数えてしまうので、次のコマですぐ切り替えさせる
+      window.__NE.city.visT = 99;
       camera.position.set(cp[0], cp[1] + y, cp[2]); camera.lookAt(look[0], look[1] + y, look[2]); camera.fov = 65; camera.updateProjectionMatrix();
     }, [px, pz, cp, look, where]);
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(1000);
     out[q][name] = await page.evaluate(async () => {
       const NE = window.__NE;
       const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
