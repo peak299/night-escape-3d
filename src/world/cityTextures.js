@@ -56,7 +56,9 @@ export function makeAsphaltTextures() {
     const gg = gr.createRadialGradient(x, y, 0, x, y, rad);
     gg.addColorStop(0, 'rgba(8,8,8,0.95)'); gg.addColorStop(0.6, 'rgba(15,15,15,0.7)'); gg.addColorStop(1, 'rgba(120,120,120,0)');
     gr.fillStyle = gg;
-    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) gr.fillRect(x - rad + ox, y - rad + oy, rad * 2, rad * 2);
+    // 端からはみ出す分は反対側に続きを描く（ぼかしの中心ごと動かさないと、40m ごとの継ぎ目で模様が直線に切れて見える）
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { gr.setTransform(1, 0, 0, 1, ox, oy); gr.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+    gr.setTransform(1, 0, 0, 1, 0, 0);
   }
   for (let i = 0; i < 9000; i++) { const v = Math.floor(60 + r() * 120); gr.fillStyle = `rgba(${v},${v},${v},0.25)`; gr.fillRect(r() * S, r() * S, 2, 2); }
   return { map: tex(c), roughness: tex(cr, false) };

@@ -48,6 +48,7 @@ export const CAMERA_WORK = {
   heightFollow: 16, // 車の高さに追いつく速さ。小さいほどジャンプや上り坂でカメラが遅れる
   ceilingGap: 0.45, // トンネルや高架の天井から離しておく距離（m）
   groundGap: 0.9, // 坂の路面から離しておく距離（m）
+  wallGap: 0.6, // トンネルと切り通しの壁から離しておく距離（m）
 };
 
 export class ChaseCamera {
@@ -128,6 +129,9 @@ export class ChaseCamera {
     const kpos = 9;
     this.x = damp(this.x, tx, kpos, dt);
     this.z = damp(this.z, tz, kpos, dt);
+    // トンネルと、その前後の切り通し：カメラは遅れてついてくるので、横すべり中に壁を突き抜けることがある。壁の内側に収める
+    const tz0 = getMap().terrain.wallsAt(car.x, car.z, car.y || 0, this.x);
+    if (tz0) this.z = clamp(this.z, tz0.z - tz0.half + W.wallGap, tz0.z + tz0.half - W.wallGap);
     this.y = damp(this.y, height, 4, dt); // 路面からの高さ
     // 高さ：車のいる面の高さ（少し遅れてついていく）と、坂の傾き
     const cy = car.y || 0;

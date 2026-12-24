@@ -6,6 +6,7 @@
 //   5. 落ちたときどうなるか（下の道に着地・川に落ちる）
 //   6. 見通しが高さで分かれるか（警察の「見える・見えない」）
 //   7. 道のつながり（途中でつながらない・道のりが坂道へ回る）
+//   8. カメラが路面・天井・トンネルの壁・高架の桁に入らないか（ドリフト・ニトロ・壁への衝突・スロー・後ろにパトカーを混ぜて乱暴に走る）
 // 使い方: node scripts/height-check.mjs
 import { getMap } from '../src/world/map.js';
 import { ELEV, TUNNEL, RIVER, HILL, WATER_Y } from '../src/world/terrain.js';
@@ -16,6 +17,8 @@ import { groundCar, placeCar, airInput, layerGap } from '../src/game/ground.js';
 import { resolveBuildings, collideCars, sightClear, lineClear, solidAt } from '../src/game/collision.js';
 import { LaneFollower } from '../src/game/laneFollow.js';
 import { wrapAngle, clamp, mulberry32 } from '../src/util.js';
+import { ChaseCamera } from '../src/camera.js';
+import { PerspectiveCamera } from 'three';
 
 const map = getMap(), T = map.terrain, F = T.f;
 let bad = 0;
@@ -194,6 +197,39 @@ if (F.elevated) {
   }
   ok(splash === 0 && worst < 1.5, '一般車 24 台 × 60 秒：止まらない・落ちない', `止まった最長 ${worst.toFixed(1)} 秒 ${still || ''}、高さのある地区にいた ${(100 * zone / n).toFixed(0)}%、高架 ${(100 * lv[1] / n).toFixed(0)}%、トンネル ${(100 * lv[-1] / n).toFixed(0)}%`);
 }
+console.log('8. カメラ');
+{
+  const PLACES = [
+    ['トンネルの中', F.tunnel, [380, -381, Math.PI / 2, 0]], ['トンネルの入口', F.tunnel, [225, -381, Math.PI / 2, 0]], ['トンネルの出口', F.tunnel, [540, -387, -Math.PI / 2, 0]],
+    ['高架の上', F.elevated, [-150, 195, Math.PI / 2, 6.6]], ['高架の坂道', F.elevated, [-345, 195, Math.PI / 2, 3]], ['高架の下', F.elevated, [-180, 195, Math.PI / 2, 0]], ['高架の下を横切る', F.elevated, [-93, 215, Math.PI, 0]],
+    ['橋', F.river, [2, 402, 0, 1]], ['丘の坂', F.hill, [235, -317, Math.PI / 2, 5]], ['丘の北の坂', F.hill, [387, -500, 0, 6]],
+  ];
+  for (const [name, on, at] of PLACES) {
+    if (!on) continue;
+    const r = mulberry32(77), b = player(), c = {}, chase = new ChaseCamera(new PerspectiveCamera(60, 16 / 9, 0.1, 2000)), cam = chase.camera;
+    const start = () => { placeCar(b, at[0], at[1], at[2], T.heightAt(at[0], at[1], at[3] + 0.5)); chase.snap(b); };
+    start();
+    let n = 0, low = 0, high = 0, wall = 0, minG = 9, minC = 9, inp = {}, o = {}, where = '';
+    for (let i = 0; i < 60 * 90; i++) {
+      if (i % 40 === 0) { inp = { throttle: r() < 0.75 ? 1 : -1, steer: r() < 0.3 ? 0 : r() < 0.5 ? -1 : 1, handbrake: r() < 0.25, nitro: r() < 0.3, steerDt: DT }; o = { nitro: inp.nitro, shake: 0, slow: r() < 0.1 ? 1 : 0, threat: r() < 0.3 ? 1 : 0, threatSide: r() < 0.5 ? -1 : 1 }; }
+      if (i % 480 === 479 || b.splash) { start(); b.splash = false; continue; } // 8 秒ごとに元の場所から
+      for (let k = 0; k < 2; k++) { b.step(DT, airInput(b, inp)); resolveBuildings(b, c); groundCar(b, DT); }
+      chase.update(1 / 60, b, o);
+      const { x, y, z } = cam.position; n++;
+      if (![x, y, z].every(Number.isFinite)) { ok(false, name, 'カメラの位置が数でない'); break; }
+      const g = T.heightAt(x, z, y), ce = T.ceilingAt(x, z, Math.min(y, b.y + 1));
+      minG = Math.min(minG, y - g); minC = Math.min(minC, ce - y);
+      if (y - g < 0.3) { low++; where = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`; }
+      if (ce - y < 0.15) { high++; where = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`; }
+      // トンネルの壁（上のほうは内側へ斜め）と、切り通しの壁・高架の坂道の横の壁
+      const dz = Math.abs(z - TUNNEL.z);
+      if (F.tunnel && T.inTunnel(b.x, b.z, b.y) && x > TUNNEL.in0 && x < TUNNEL.in1 && (dz > TUNNEL.half - 0.15 || y > 3.7 + ((TUNNEL.half - dz) / 1.5) * (TUNNEL.ceil - 3.7) - 0.1)) { wall++; where = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`; }
+      if (F.tunnel && T.inCut(x, z) === false && T.inCut(b.x, b.z) && b.y < 0.5 && y < T.groundY(x, z) && !T.inTunnel(x, z, 0)) { wall++; where = `${x.toFixed(1)},${y.toFixed(1)},${z.toFixed(1)}`; }
+    }
+    ok(low + high + wall === 0, `${name}：路面・天井・壁に入らない`, `${n} コマ、路面から最小 ${minG.toFixed(2)}m、天井まで最小 ${minC > 8 ? '（天井なし）' : minC.toFixed(2) + 'm'}${low + high + wall ? `、路面 ${low}・天井 ${high}・壁 ${wall}（${where}）` : ''}`);
+  }
+}
+
 console.log(bad ? `NG ${bad} 件` : 'OK');
 process.exit(bad ? 1 : 0);
 void WATER_Y;

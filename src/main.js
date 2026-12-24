@@ -69,7 +69,8 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 22
 camera.position.set(0, 4, -10);
 
 scene.environment = createEnvironment(renderer);
-scene.environmentIntensity = 0.55;
+const ENV_K = 0.55; // 空の照り返しの強さ
+scene.environmentIntensity = ENV_K;
 const lights = createLights(scene);
 const sky = createSky();
 scene.add(sky);
@@ -279,6 +280,9 @@ function frame(now) {
   wetPlane.gx = damp(wetPlane.gx, B.gradX, 8, rawDt); wetPlane.gz = damp(wetPlane.gz, B.gradZ, 8, rawDt);
   if (B.flat && Math.abs(wetPlane.gx) + Math.abs(wetPlane.gz) < 1e-3) wetPlane.gx = wetPlane.gz = 0;
   reflection.setPlane(B.x, wetPlane.y, B.z, wetPlane.gx, wetPlane.gz);
+  // トンネルの中には空が無いので、空の照り返し（路面と車のつや）を弱める
+  const envTo = city.T.inTunnel(camera.position.x, camera.position.z, camera.position.y) ? ENV_K * 0.35 : ENV_K;
+  if (scene.environmentIntensity !== envTo) scene.environmentIntensity = Math.abs(scene.environmentIntensity - envTo) < 0.003 ? envTo : damp(scene.environmentIntensity, envTo, 6, rawDt);
   reflection.uniforms.uRainAmount.value = rainOn ? game.gtune.rain : 0;
   reflection.uniforms.uRainTime.value = (reflection.uniforms.uRainTime.value + rainDt) % 600;
   reflGlows.mesh.visible = reflection.enabled && !reflGlows.mesh.userData.off;

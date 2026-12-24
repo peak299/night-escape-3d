@@ -8,7 +8,7 @@
 // 町のほとんどは高さ 0 の平地のまま。高さのある場所は 16m のマスで印をつけておき（zoneAt）、印のないマスでは何も計算しない。
 // 重なる道はどちらも東西にまっすぐ（z が一定）なので、壁までの距離は「道の中心からのずれ」だけで求まる。
 
-export const FEATURES = { hill: true, river: true, elevated: true, tunnel: false }; // 段階ごとに入れていく
+export const FEATURES = { hill: true, river: true, elevated: true, tunnel: true }; // どれも消せる（消した場所は平地に戻る。テスト用）
 
 export const STEP_UP = 1.0; // これより高い段は「乗れる面」とみなさない（m）
 export const WATER_Y = -2.2; // 川と海の水面
@@ -144,6 +144,12 @@ export class Terrain {
   }
   // いまトンネルの中か・屋根（高架）の下か
   roofOver(x, z, y = 0) { for (const r of this.roofs) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && y < r.y - 1) return true; return false; }
+  // 車（x, z, y）がトンネルか切り通しの底にいて、もう一つの点（x2。カメラなど）も同じ区間にあるとき、両側の壁の位置を返す
+  wallsAt(x, z, y, x2) {
+    const t = TUNNEL;
+    if (!this.f.tunnel || !this.f.hill || x < t.x0 || x > t.x1 || x2 < t.x0 || x2 > t.x1 || Math.abs(z - t.z) > t.half || y > 2.5) return null;
+    return t;
+  }
   inTunnel(x, z, y = 0) { for (const p of this.paths) if (p.kind === 'tunnel' && x > p.x0 && x < p.x1 && Math.abs(z - p.z) <= p.half + 0.4 && y < p.ceil) return true; return false; }
 
   // 高さのある場所の四角（印つけ・ミニマップ・メッシュ作りに使う）

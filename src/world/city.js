@@ -222,6 +222,7 @@ export class City {
     this.hill = this.T.f.hill ? new HillGrid(this.T) : null;
     this.river = this.T.f.river ? new RiverDrape(this.T) : null;
     this.deck = this.T.f.elevated ? new DeckDrape(this.T) : null;
+    this.noDrape = false; // true の間、B() は丘や橋に沿わせない（heightView.js が高さを自分で書くとき）
     this.baseY = null; // 数を入れると、B() と prop() がその高さに持ち上げる（建物 1 棟ぶんなど）
     const G = new GeoBuilder();
     this.buildGround(G);
@@ -323,7 +324,7 @@ export class City {
     // 丘の上：敷く物は面に沿わせ、立つ物は足元の高さへ持ち上げる
     // 川の近くの敷き物は橋の面に沿わせる（路面の線・光の溜まり・マンホールだけ）
     g.drape = null;
-    if (this.baseY === null || DRAPE.has(mat)) {
+    if (!this.noDrape && (this.baseY === null || DRAPE.has(mat))) {
       if (this.hill && (DRAPE.has(mat) || drape) && this.hill.over(x - 130, z - 130, x + 130, z + 130)) g.drape = this.hill;
       else if (this.river && ON_BRIDGE.has(mat) && this.river.over(x - 40, z - 40, x + 40, z + 40)) g.drape = this.river;
     }

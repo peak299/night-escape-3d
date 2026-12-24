@@ -103,11 +103,11 @@ export function addHeightGround(G, T) {
 export function buildHeightView(city) {
   const T = city.T;
   const keep = city.baseY;
-  city.baseY = 0; // ここでは高さをすべて自分で書く（足元の高さを足させない）
+  city.baseY = 0; city.noDrape = true; // ここでは高さをすべて自分で書く（足元の高さを足させず、丘にも沿わせない）
   if (T.f.river) buildRiver(city, T);
   if (T.f.elevated) buildElevated(city, T);
   if (T.f.hill && T.f.tunnel) buildTunnel(city, T);
-  city.baseY = keep;
+  city.baseY = keep; city.noDrape = false;
 }
 
 const CONC = [0.17, 0.17, 0.185], CONC_D = [0.1, 0.1, 0.112], STEEL = [0.05, 0.055, 0.07];
